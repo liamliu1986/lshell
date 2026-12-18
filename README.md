@@ -8,6 +8,12 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 
 <https://github.com/liamliu1986/lshell/releases/latest>
 
+### 指南与视频教程
+
+- **完整使用指南（含模型配置、故障排查、FAQ）**：[docs/GUIDE.md](docs/GUIDE.md)
+- **新功能演示视频**（约 49 秒）：Releases 中的 `Lshell-v0.1.6-tutorial.mp4`
+- **完整上手指南视频**（约 3 分 18 秒，含模型配置）：Releases 中的 `Lshell-v0.1.6-full-guide.mp4`
+
 ## 功能特性
 
 - **SSH 连接管理（目录树）**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
