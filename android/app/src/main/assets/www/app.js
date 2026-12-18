@@ -69,6 +69,8 @@ function fmtTime(ms) {
  * ========================================================================================== */
 const state = {
     connections: [],
+    folders: [],
+    collapsedFolders: new Set(),
     providers: [],
     routing: { chat: { providerId: '', model: '' }, completion: { providerId: '', model: '' } },
     active: null,          // { sessionId, connection, term, fit, closed }
@@ -508,6 +510,11 @@ function sendComposerCommand() {
 async function refreshConnections() {
     try {
         state.connections = await call('connections.list', {});
+        try {
+            state.folders = await call('connections.listFolders', {});
+        } catch (e) {
+            state.folders = [];
+        }
     } catch (err) {
         toast('读取连接列表失败：' + err.message, 'error');
     }
@@ -515,15 +522,43 @@ async function refreshConnections() {
     refreshWelcome();
 }
 
-function connCardHtml(c, compact) {
+const FOLDER_SVG = '<svg class="folder-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+
+function folderPathOf(conn) {
+    const g = conn && conn.group;
+    if (!g || g === '默认') return '';
+    return g;
+}
+
+function folderLeaf(path) {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.substring(i + 1) : path;
+}
+
+function folderParent(path) {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.substring(0, i) : '';
+}
+
+function connCardHtml(c, compact, depth) {
+    depth = depth || 0;
     const active = state.active && state.active.connection && state.active.connection.id === c.id;
-    const group = c.group && c.group !== '默认' ? '<span class="badge">' + esc(c.group) + '</span>' : '';
+    let group = '';
+    if (c.group && c.group !== '默认') {
+        if (compact) {
+            const leaf = folderLeaf(c.group);
+            group = '<span class="badge">' + esc(leaf.length > 8 ? leaf.substring(0, 7) + '…' : leaf) + '</span>';
+        } else if (depth === 0) {
+            group = '<span class="badge">' + esc(c.group) + '</span>';
+        }
+    }
     const actions = compact ? '' :
         '<div class="conn-actions">' +
         '<button class="mini-btn" data-act="edit" data-id="' + esc(c.id) + '">编辑</button>' +
         '<button class="mini-btn danger" data-act="delete" data-id="' + esc(c.id) + '">删除</button>' +
         '</div>';
-    return '<div class="conn-card' + (active ? ' active' : '') + '" data-conn="' + esc(c.id) + '">' +
+    const indent = (!compact && depth > 0) ? ' style="margin-left:' + (depth * 16) + 'px"' : '';
+    return '<div class="conn-card' + (active ? ' active' : '') + '" data-conn="' + esc(c.id) + '"' + indent + '>' +
         '<div class="conn-ico">›_</div>' +
         '<div class="conn-main"><div class="conn-name">' + esc(c.name) + group + '</div>' +
         '<div class="conn-target">' + esc(c.username + '@' + c.host + ':' + c.port) + '</div></div>' +
@@ -549,19 +584,178 @@ function bindConnCards(container) {
     });
 }
 
+function bindFolderRows(container) {
+    if (!container) return;
+    container.querySelectorAll('.folder-row').forEach(row => {
+        row.addEventListener('click', e => {
+            if (e.target.closest('[data-folder-menu]')) return;
+            const path = row.dataset.folder;
+            if (state.collapsedFolders.has(path)) state.collapsedFolders.delete(path);
+            else state.collapsedFolders.add(path);
+            renderConnections();
+        });
+        const menuBtn = row.querySelector('[data-folder-menu]');
+        if (menuBtn) {
+            menuBtn.addEventListener('click', e => {
+                e.stopPropagation();
+                openFolderMenu(menuBtn.dataset.folderMenu);
+            });
+        }
+    });
+}
+
 function renderConnections() {
     const panelList = $('#connections-list');
     const welcomeConns = $('#welcome-conns');
-    if (!state.connections.length) {
-        const empty = '<div class="panel-empty"><div class="big">›_</div>还没有 SSH 连接<br>点击右上角“新建”添加第一台服务器</div>';
-        panelList.innerHTML = empty;
+    if (!state.connections.length && !state.folders.length) {
+        panelList.innerHTML = '<div class="panel-empty"><div class="big">›_</div>还没有 SSH 连接<br>点击右上角“＋ 连接”添加第一台服务器，或“＋ 目录”创建目录</div>';
         welcomeConns.innerHTML = '';
         return;
     }
-    panelList.innerHTML = state.connections.map(c => connCardHtml(c, false)).join('');
+    const childFolders = new Map();
+    const directConns = new Map();
+    for (const folder of (state.folders || [])) {
+        const parent = folderParent(folder);
+        if (!childFolders.has(parent)) childFolders.set(parent, []);
+        childFolders.get(parent).push(folder);
+    }
+    for (const children of childFolders.values()) {
+        children.sort((a, b) => a.localeCompare(b, 'zh-CN', { sensitivity: 'base' }));
+    }
+    for (const c of state.connections) {
+        const path = folderPathOf(c);
+        if (!directConns.has(path)) directConns.set(path, []);
+        directConns.get(path).push(c);
+    }
+    const countConns = path => {
+        let n = (directConns.get(path) || []).length;
+        for (const child of (childFolders.get(path) || [])) n += countConns(child);
+        return n;
+    };
+    let html = '';
+    const renderNode = (parent, depth) => {
+        for (const folder of (childFolders.get(parent) || [])) {
+            const collapsed = state.collapsedFolders.has(folder);
+            html += '<div class="folder-row" data-folder="' + esc(folder) + '" style="margin-left:' + (depth * 16) + 'px">' +
+                '<span class="folder-chevron">' + (collapsed ? '▸' : '▾') + '</span>' +
+                '<span class="folder-ico">' + FOLDER_SVG + '</span>' +
+                '<span class="folder-name">' + esc(folderLeaf(folder)) + '</span>' +
+                '<span class="folder-count">' + countConns(folder) + '</span>' +
+                '<button class="mini-btn folder-menu" data-folder-menu="' + esc(folder) + '" aria-label="目录操作">⋯</button>' +
+                '</div>';
+            if (!collapsed) renderNode(folder, depth + 1);
+        }
+        for (const c of (directConns.get(parent) || [])) {
+            html += connCardHtml(c, false, depth);
+        }
+    };
+    renderNode('', 0);
+    panelList.innerHTML = html;
     bindConnCards(panelList);
-    welcomeConns.innerHTML = state.connections.slice(0, 4).map(c => connCardHtml(c, true)).join('');
+    bindFolderRows(panelList);
+
+    welcomeConns.innerHTML = state.connections.slice(0, 4).map(c => connCardHtml(c, true, 0)).join('');
     bindConnCards(welcomeConns);
+}
+
+function openFolderMenu(path) {
+    const html =
+        '<div class="modal-head"><div class="modal-title">目录：' + esc(folderLeaf(path)) + '</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-hint" style="margin:0 0 10px">' + esc(path) + '</div>' +
+        '<button class="btn block modal-action" id="fm-new-conn">在此目录新建连接</button>' +
+        '<button class="btn block modal-action" id="fm-new-sub">新建子目录</button>' +
+        '<button class="btn block modal-action" id="fm-rename">重命名目录</button>' +
+        '<button class="btn block danger modal-action" id="fm-delete">删除目录</button>' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button></div>';
+    openModal(html);
+    $('#fm-new-conn').addEventListener('click', () => { closeModal(); openConnectionModal(null, { group: path }); });
+    $('#fm-new-sub').addEventListener('click', () => { closeModal(); openCreateFolderModal(path); });
+    $('#fm-rename').addEventListener('click', () => { closeModal(); openRenameFolderModal(path); });
+    $('#fm-delete').addEventListener('click', () => { closeModal(); deleteFolder(path); });
+}
+
+function openCreateFolderModal(parentPath) {
+    const initial = parentPath ? parentPath + '/' : '';
+    openModal(
+        '<div class="modal-head"><div class="modal-title">' + (parentPath ? '新建子目录' : '新建目录') + '</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-error" id="folder-error"></div>' +
+        '<div class="form-group"><label class="form-label">目录路径</label>' +
+        '<input class="form-input" id="folder-path" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="例如：生产环境/电商/Web" value="' + esc(initial) + '"></div>' +
+        '<div class="form-hint">使用 / 分隔可创建多级目录，上级目录会自动创建；不能使用“默认”作为目录名。</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" id="folder-create">创建目录</button></div>'
+    );
+    $('#folder-create').addEventListener('click', async () => {
+        const errBox = $('#folder-error');
+        errBox.textContent = '';
+        const path = $('#folder-path').value.trim();
+        if (!path || path === '/') { errBox.textContent = '目录名称不能为空。'; return; }
+        const btn = $('#folder-create');
+        btn.disabled = true;
+        try {
+            await call('connections.createFolder', { path });
+            closeModal();
+            await refreshConnections();
+            toast('已创建目录「' + path + '」', 'success');
+        } catch (err) {
+            errBox.textContent = err.message || '创建目录失败';
+            btn.disabled = false;
+        }
+    });
+}
+
+function openRenameFolderModal(path) {
+    openModal(
+        '<div class="modal-head"><div class="modal-title">重命名目录</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-error" id="folder-error"></div>' +
+        '<div class="form-hint" style="margin:0 0 10px">原目录：' + esc(path) + '</div>' +
+        '<div class="form-group"><label class="form-label">新的目录名称</label>' +
+        '<input class="form-input" id="folder-new-name" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="单级名称，不能包含 /" value="' + esc(folderLeaf(path)) + '"></div>' +
+        '<div class="form-hint">子目录及目录内的连接会一并移动。</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" id="folder-rename">保存</button></div>'
+    );
+    $('#folder-rename').addEventListener('click', async () => {
+        const errBox = $('#folder-error');
+        errBox.textContent = '';
+        const newName = $('#folder-new-name').value.trim();
+        if (!newName) { errBox.textContent = '目录名称不能为空。'; return; }
+        if (newName === folderLeaf(path)) { closeModal(); return; }
+        const btn = $('#folder-rename');
+        btn.disabled = true;
+        try {
+            await call('connections.renameFolder', { path, newName });
+            closeModal();
+            await refreshConnections();
+            toast('已重命名目录', 'success');
+        } catch (err) {
+            errBox.textContent = err.message || '重命名失败';
+            btn.disabled = false;
+        }
+    });
+}
+
+async function deleteFolder(path) {
+    const ok = await confirmDialog('删除目录',
+        '确定要删除目录「' + path + '」及其所有子目录吗？\n目录内的连接会移动到上级目录（顶层目录则移动到根目录），连接本身不会被删除。',
+        '删除目录', true);
+    if (!ok) return;
+    try {
+        await call('connections.deleteFolder', { path });
+        await refreshConnections();
+        toast('已删除目录，其中的连接已移至上级目录', 'success');
+    } catch (err) {
+        toast(err.message || '删除目录失败', 'error');
+    }
 }
 
 function refreshWelcome() {
@@ -570,9 +764,12 @@ function refreshWelcome() {
     if (!statusVisible) $('#welcome').classList.remove('hidden');
 }
 
-function openConnectionModal(existing) {
+function openConnectionModal(existing, defaults) {
     const editing = !!existing;
     const e = existing || {};
+    const defaultGroup = (!editing && defaults && defaults.group) ? defaults.group : '';
+    const groupValue = editing ? (e.group && e.group !== '默认' ? e.group : '') : defaultGroup;
+    const folderOptions = (state.folders || []).map(f => '<option value="' + esc(f) + '"></option>').join('');
     const authType = e.authType || 'PASSWORD';
     const policy = e.hostKeyPolicy || 'ACCEPT_NEW';
     const html =
@@ -603,7 +800,8 @@ function openConnectionModal(existing) {
         '<div class="form-group"><label class="form-label">主机密钥策略</label><select class="form-select" id="cf-policy">' +
         '<option value="ACCEPT_NEW"' + (policy === 'ACCEPT_NEW' ? ' selected' : '') + '>首次信任（自动保存）</option>' +
         '<option value="STRICT"' + (policy === 'STRICT' ? ' selected' : '') + '>严格校验</option></select></div>' +
-        '<div class="form-group"><label class="form-label">分组（可选）</label><input class="form-input" id="cf-group" placeholder="默认" value="' + esc(e.group && e.group !== '默认' ? e.group : '') + '"></div>' +
+        '<div class="form-group"><label class="form-label">所属目录（/ 分隔多级）</label><input class="form-input" id="cf-group" list="cf-folder-list" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="默认（根目录）" value="' + esc(groupValue) + '">' +
+        '<datalist id="cf-folder-list">' + folderOptions + '</datalist></div>' +
         '</div>' +
         '<div class="form-group"><label class="form-label">备注（可选）</label><input class="form-input" id="cf-desc" placeholder="备注信息" value="' + esc(e.description || '') + '"></div>' +
         '<div class="form-hint">主机密钥默认采用“首次信任”并记录在本机 known_hosts；如服务器密钥变化将拒绝连接。</div>' +
@@ -1627,6 +1825,7 @@ function bindEvents() {
     $('#welcome-new').addEventListener('click', () => openConnectionModal(null));
     $('#welcome-list').addEventListener('click', () => openPanel('connections-panel'));
     $('#conn-new-btn').addEventListener('click', () => openConnectionModal(null));
+    $('#conn-new-folder-btn').addEventListener('click', () => openCreateFolderModal(''));
 
     $('#cmd-send').addEventListener('click', sendComposerCommand);
     $('#ghost-accept').addEventListener('click', acceptGhost);

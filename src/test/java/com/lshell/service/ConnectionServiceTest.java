@@ -164,8 +164,82 @@ class ConnectionServiceTest {
             ImportResult second = service.importSshConfig();
             assertEquals(0, second.imported());
             assertEquals(2, second.skipped());
+            assertTrue(service.listFolders().contains("SSH Config"));
         } finally {
             System.setProperty("user.home", previousHome);
         }
+    }
+
+    private static ConnectionRequest requestIn(String name, String group) {
+        return new ConnectionRequest(name, "10.0.0.8", 22, "root", AuthType.PASSWORD, "pw",
+                null, null, null, group, null);
+    }
+
+    @Test
+    void supportsDirectoryTreeFoldersAndMovesConnections(@TempDir Path dir) {
+        ConnectionService service = service(dir);
+        ConnectionDto rootConn = service.create(request("root-box", "pw"));
+        assertEquals("默认", rootConn.group());
+        assertTrue(service.listFolders().isEmpty());
+
+        // Creating a nested directory also materializes its ancestors.
+        service.createFolder("生产环境/电商/Web");
+        assertEquals(java.util.List.of("生产环境", "生产环境/电商", "生产环境/电商/Web"), service.listFolders());
+        assertEquals("FOLDER_EXISTS", assertThrows(ApiException.class,
+                () -> service.createFolder("生产环境/电商")).getCode());
+        assertEquals("FOLDER_NAME_INVALID", assertThrows(ApiException.class,
+                () -> service.createFolder("  ")).getCode());
+        assertEquals("FOLDER_NAME_RESERVED", assertThrows(ApiException.class,
+                () -> service.createFolder("默认/子目录")).getCode());
+        assertEquals("FOLDER_NAME_INVALID", assertThrows(ApiException.class,
+                () -> service.createFolder("生产/../坏")).getCode());
+        assertEquals("FOLDER_NAME_TOO_LONG", assertThrows(ApiException.class,
+                () -> service.createFolder("x".repeat(41))).getCode());
+
+        // Connections with a nested group join the directory tree automatically.
+        ConnectionDto api = service.create(requestIn("api", "生产环境\\电商\\API"));
+        assertEquals("生产环境/电商/API", api.group());
+        assertTrue(service.listFolders().contains("生产环境/电商/API"));
+        assertEquals("FOLDER_NAME_RESERVED", assertThrows(ApiException.class,
+                () -> service.create(requestIn("bad", "默认/子"))).getCode());
+
+        // Moving a root connection into a new path creates the path implicitly.
+        service.moveConnection(rootConn.id(), "开发/测试");
+        assertEquals("开发/测试", service.get(rootConn.id()).group());
+        assertTrue(service.listFolders().contains("开发"));
+        assertTrue(service.listFolders().contains("开发/测试"));
+        service.moveConnection(rootConn.id(), "默认");
+        assertEquals("默认", service.get(rootConn.id()).group());
+
+        // Renaming a directory moves descendants and connections, keeping the parent.
+        service.renameFolder("生产环境/电商", "商城");
+        java.util.List<String> renamed = service.listFolders();
+        assertTrue(renamed.contains("生产环境/商城"));
+        assertTrue(renamed.contains("生产环境/商城/Web"));
+        assertTrue(renamed.contains("生产环境/商城/API"));
+        assertFalse(renamed.contains("生产环境/电商"));
+        assertFalse(renamed.contains("生产环境/电商/Web"));
+        assertEquals("生产环境/商城/API", service.get(api.id()).group());
+        service.createFolder("生产环境/旧目录");
+        assertEquals("FOLDER_EXISTS", assertThrows(ApiException.class,
+                () -> service.renameFolder("生产环境/商城", "旧目录")).getCode());
+        // Renaming to the same name is a no-op.
+        service.renameFolder("生产环境/商城", "商城");
+        assertTrue(service.listFolders().contains("生产环境/商城/API"));
+        assertEquals("FOLDER_NAME_INVALID", assertThrows(ApiException.class,
+                () -> service.renameFolder("生产环境/商城", "a/b")).getCode());
+        assertEquals("FOLDER_NAME_INVALID", assertThrows(ApiException.class,
+                () -> service.renameFolder("", "x")).getCode());
+
+        // Deleting a directory subtree moves its connections to the parent directory.
+        ConnectionDto temp = service.create(requestIn("tmp", "生产环境/商城/临时"));
+        service.deleteFolder("生产环境/商城/临时");
+        assertEquals("生产环境/商城", service.get(temp.id()).group());
+        assertFalse(service.listFolders().contains("生产环境/商城/临时"));
+        service.deleteFolder("生产环境");
+        assertEquals("默认", service.get(api.id()).group());
+        assertEquals("默认", service.get(temp.id()).group());
+        assertFalse(service.listFolders().stream().anyMatch(f -> f.startsWith("生产环境")));
+        assertTrue(service.listFolders().contains("开发/测试"));
     }
 }

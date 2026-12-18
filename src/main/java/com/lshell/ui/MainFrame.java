@@ -13,6 +13,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLayeredPane;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
@@ -66,6 +67,9 @@ public class MainFrame extends JFrame {
         sidebar.setOnImport(this::importSshConfig);
         sidebar.setOnOpenSettings(this::openSettings);
         sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
+        sidebar.setOnCreateFolder(this::createFolder);
+        sidebar.setOnRenameFolder(this::renameFolder);
+        sidebar.setOnDeleteFolder(this::deleteFolder);
         sidebar.setOnConnect(this::connectTo);
         sidebar.setOnEdit(this::editConnection);
         sidebar.setOnDelete(this::deleteConnection);
@@ -113,6 +117,66 @@ public class MainFrame extends JFrame {
         });
 
         onActiveSessionChanged();
+    }
+
+    // ---- Connection directory tree actions -------------------------------------------------
+
+    private void createFolder(String parentPath) {
+        String initial = parentPath == null || parentPath.isBlank() ? "" : parentPath + "/";
+        Object input = JOptionPane.showInputDialog(this,
+                "目录名称（使用 / 可创建多级目录，例如：生产环境/电商/Web）",
+                "新建目录", JOptionPane.PLAIN_MESSAGE, null, null, initial);
+        if (input == null) {
+            return;
+        }
+        String path = input.toString().trim();
+        if (path.isEmpty()) {
+            return;
+        }
+        try {
+            context.connections.createFolder(path);
+            sidebar.refresh();
+            toasts.success("已创建目录「" + path + "」");
+        } catch (RuntimeException ex) {
+            toasts.error(ConnectionDialog.friendlyError(ex));
+        }
+    }
+
+    private void renameFolder(String path, String currentName) {
+        Object input = JOptionPane.showInputDialog(this,
+                "新的目录名称（单级名称，不能包含 /）",
+                "重命名目录", JOptionPane.PLAIN_MESSAGE, null, null, currentName);
+        if (input == null) {
+            return;
+        }
+        String newName = input.toString().trim();
+        if (newName.isEmpty() || newName.equals(currentName)) {
+            return;
+        }
+        try {
+            context.connections.renameFolder(path, newName);
+            sidebar.refresh();
+            toasts.success("已重命名目录「" + path + "」");
+        } catch (RuntimeException ex) {
+            toasts.error(ConnectionDialog.friendlyError(ex));
+        }
+    }
+
+    private void deleteFolder(String path) {
+        boolean confirmed = ConfirmDialog.show(this, "删除目录",
+                "确定要删除目录「" + path + "」及其所有子目录吗？\n"
+                        + "目录内的连接会移动到上级目录（顶层目录则移动到根目录），连接本身不会被删除。",
+                "删除目录", true);
+        if (!confirmed) {
+            return;
+        }
+        try {
+            context.connections.deleteFolder(path);
+            sidebar.refresh();
+            toasts.success("已删除目录「" + path + "」，其中的连接已移至上级目录");
+        } catch (RuntimeException ex) {
+            toasts.error(ConnectionDialog.friendlyError(ex));
+        }
     }
 
     // ---- Toast overlay positioning ---------------------------------------------------------

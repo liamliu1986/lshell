@@ -106,7 +106,18 @@ public final class ConnectionDialog {
         JPasswordField passphraseField = Widgets.passwordField(
                 editing && existing.hasPassphrase() ? "已保存口令，留空保持不变" : "私钥口令（可选）");
         JTextField keyPathField = Widgets.textField("例如：~/.ssh/id_ed25519");
-        JTextField groupField = Widgets.textField("默认");
+        JComboBox<String> groupCombo = new JComboBox<>();
+        groupCombo.setEditable(true);
+        Widgets.styleInput(groupCombo);
+        groupCombo.addItem(com.lshell.service.ConnectionService.ROOT_GROUP);
+        try {
+            for (String folder : context.connections.listFolders()) {
+                groupCombo.addItem(folder);
+            }
+        } catch (RuntimeException ignored) {
+            // Directory list is optional; the user can still type a path.
+        }
+        groupCombo.setToolTipText("选择已有目录，或输入目录路径（用 / 分隔多级目录，例如：生产环境/电商）");
         JComboBox<String> policyCombo = new JComboBox<>(POLICY_LABELS);
         Widgets.styleInput(policyCombo);
         JTextArea descArea = new JTextArea(2, 20);
@@ -139,7 +150,8 @@ public final class ConnectionDialog {
             }
             authCombo.setSelectedIndex(authIndex[0]);
             keyPathField.setText(existing.privateKeyPath() == null ? "" : existing.privateKeyPath());
-            groupField.setText(existing.group() == null || "默认".equals(existing.group()) ? "" : existing.group());
+            groupCombo.setSelectedItem(existing.group() == null || "默认".equals(existing.group())
+                    || existing.group().isBlank() ? com.lshell.service.ConnectionService.ROOT_GROUP : existing.group());
             policyCombo.setSelectedIndex(existing.hostKeyPolicy() == HostKeyPolicy.STRICT ? 1 : 0);
             descArea.setText(existing.description() == null ? "" : existing.description());
             if (existing.hasPassword()) {
@@ -201,7 +213,7 @@ public final class ConnectionDialog {
         form.add(Box.createVerticalStrut(10));
         form.add(rowCompact(
                 fieldGroup("用户名", userField),
-                fieldGroup("分组（可选）", groupField)));
+                fieldGroup("所属目录（可用 / 分隔多级）", groupCombo)));
         form.add(Box.createVerticalStrut(10));
         form.add(fieldGroup("认证方式", authCombo));
         form.add(Box.createVerticalStrut(6));
@@ -306,7 +318,7 @@ public final class ConnectionDialog {
                     keyAuth ? keyPath : (editing && existing.privateKeyPath() != null ? keyPath : null),
                     keyAuth ? passphraseValue : null,
                     policy,
-                    groupField.getText(),
+                    comboText(groupCombo),
                     descArea.getText()
             );
             busy[0] = true;
@@ -391,6 +403,11 @@ public final class ConnectionDialog {
         int fieldH = field.getPreferredSize().height;
         group.setMaximumSize(new Dimension(Integer.MAX_VALUE, pref.height < 10 ? fieldH + 24 : Math.max(pref.height, fieldH + 24)));
         return group;
+    }
+
+    private static String comboText(JComboBox<String> combo) {
+        Object item = combo.isEditable() ? combo.getEditor().getItem() : combo.getSelectedItem();
+        return item == null ? "" : item.toString();
     }
 
     private static JCheckBox styledCheck(String text) {

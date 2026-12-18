@@ -171,6 +171,19 @@ public class NativeBridge {
                 return null;
             case "connections.importSshConfig":
                 return connections.importSshConfig();
+            case "connections.listFolders":
+                return connections.listFolders();
+            case "connections.createFolder":
+                connections.createFolder(text(payload, "path"));
+                return null;
+            case "connections.renameFolder":
+                connections.renameFolder(text(payload, "path"), text(payload, "newName"));
+                return null;
+            case "connections.deleteFolder":
+                connections.deleteFolder(text(payload, "path"));
+                return null;
+            case "connections.move":
+                return connections.moveConnection(text(payload, "id"), text(payload, "targetFolder"));
             case "sessions.open": {
                 String connectionId = text(payload, "connectionId");
                 int cols = payload.path("cols").asInt(100);

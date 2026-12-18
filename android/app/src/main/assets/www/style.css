@@ -124,6 +124,15 @@ a { color: var(--accent); }
 .btn:disabled { opacity: .5; }
 .link-btn { border: none; background: transparent; color: var(--accent); font-size: 12px; font-weight: 600; padding: 2px 4px; }
 .mini-btn { border: 1px solid var(--border); background: transparent; color: var(--text-muted); border-radius: 7px; padding: 5px 8px; font-size: 11.5px; }
+.folder-row { display: flex; align-items: center; gap: 6px; background: #0c1628; border: 1px solid #1a2a44; border-radius: 11px; padding: 7px 6px 7px 9px; margin-bottom: 7px; }
+.folder-row:active { background: var(--bg-hover); }
+.folder-chevron { width: 14px; color: var(--text-muted); font-size: 12px; text-align: center; flex-shrink: 0; }
+.folder-ico { color: #7dd3fc; display: flex; align-items: center; flex-shrink: 0; }
+.folder-svg { display: block; }
+.folder-name { font-weight: 700; font-size: 13px; color: var(--text-soft); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-count { font-size: 10.5px; color: var(--text-faint); background: #122038; border-radius: 999px; padding: 1px 7px; flex-shrink: 0; }
+.folder-menu { padding: 2px 7px; font-size: 14px; line-height: 1.2; color: var(--text-muted); flex-shrink: 0; }
+.modal-action { margin-bottom: 8px; text-align: center; }
 .mini-btn.danger { color: #e58e98; border-color: #3b2330; }
 
 /* ---- Backdrop / panels ---- */

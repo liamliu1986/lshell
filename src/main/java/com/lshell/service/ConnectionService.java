@@ -20,12 +20,16 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
 public class ConnectionService {
+
+    /** Stored group value for connections at the root of the directory tree. */
+    public static final String ROOT_GROUP = "默认";
 
     private final AppStore store;
     private final SecretCipher cipher;
@@ -62,6 +66,7 @@ public class ConnectionService {
             profile.setCreatedAt(now);
             applyRequest(profile, request, true);
             state.getConnections().add(profile);
+            addWithAncestors(state, normalizeFolderPath(profile.getGroup()));
             return toDto(profile);
         });
     }
@@ -71,6 +76,7 @@ public class ConnectionService {
         return store.update(state -> {
             ConnectionProfile profile = find(state, id);
             applyRequest(profile, request, false);
+            addWithAncestors(state, normalizeFolderPath(profile.getGroup()));
             return toDto(profile);
         });
     }
@@ -176,6 +182,250 @@ public class ConnectionService {
         });
     }
 
+    // ---- Connection directory tree ---------------------------------------------------------
+
+    /**
+     * Normalizes a directory path: trims segments, accepts "/" or "\" as
+     * separators, drops empty segments and maps the reserved root name ("默认")
+     * to an empty string. Throws ApiException for invalid segments.
+     */
+    public static String normalizeFolderPath(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String p = raw.trim().replace('\\', '/');
+        while (p.startsWith("/")) {
+            p = p.substring(1);
+        }
+        while (p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        if (p.isEmpty() || ROOT_GROUP.equals(p)) {
+            return "";
+        }
+        String[] segments = p.split("/");
+        List<String> cleaned = new ArrayList<>();
+        for (String segment : segments) {
+            String name = segment.trim();
+            if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+                throw ApiException.badRequest("FOLDER_NAME_INVALID", "目录名称不能为空，且不能使用 . 或 ..。");
+            }
+            if (ROOT_GROUP.equals(name)) {
+                throw ApiException.badRequest("FOLDER_NAME_RESERVED", "“默认”是根目录保留名称，请换一个目录名。");
+            }
+            if (name.length() > 40) {
+                throw ApiException.badRequest("FOLDER_NAME_TOO_LONG", "单级目录名称不能超过 40 个字符。");
+            }
+            cleaned.add(name);
+        }
+        String result = String.join("/", cleaned);
+        if (result.length() > 160) {
+            throw ApiException.badRequest("FOLDER_PATH_TOO_LONG", "目录路径不能超过 160 个字符。");
+        }
+        return result;
+    }
+
+    /** Returns a connection's directory path ("" for root). */
+    public static String folderOf(ConnectionProfile profile) {
+        String group = profile.getGroup();
+        if (group == null || group.isBlank() || ROOT_GROUP.equals(group.trim())) {
+            return "";
+        }
+        return normalizeFolderPath(group);
+    }
+
+    /** Lists all directories (explicit ones plus ancestors implied by connections), sorted by path. */
+    public List<String> listFolders() {
+        return store.read(state -> new ArrayList<>(collectFolders(state)));
+    }
+
+    /** Creates a directory (including missing parent directories). */
+    public void createFolder(String rawPath) {
+        String path = normalizeFolderPath(rawPath);
+        if (path.isEmpty()) {
+            throw ApiException.badRequest("FOLDER_NAME_INVALID", "目录名称不能为空。");
+        }
+        store.update(state -> {
+            Set<String> existing = collectFolders(state);
+            if (existing.contains(path)) {
+                throw ApiException.conflict("FOLDER_EXISTS", "目录「" + path + "」已存在。");
+            }
+            addWithAncestors(state, path);
+            state.setFolders(new ArrayList<>(collectFolders(state)));
+            return null;
+        });
+    }
+
+    /**
+     * Renames a directory (newName is a single path segment; same parent).
+     * Subdirectories and connections in the subtree are moved with it.
+     */
+    public void renameFolder(String rawPath, String newName) {
+        String oldPath = normalizeFolderPath(rawPath);
+        if (oldPath.isEmpty()) {
+            throw ApiException.badRequest("FOLDER_NAME_INVALID", "根目录不能重命名。");
+        }
+        String cleanedNew = normalizeFolderPath(newName);
+        if (cleanedNew.isEmpty() || cleanedNew.contains("/")) {
+            throw ApiException.badRequest("FOLDER_NAME_INVALID", "请输入单级目录名称（不能包含 /）。");
+        }
+        String parent = oldPath.contains("/") ? oldPath.substring(0, oldPath.lastIndexOf('/')) : "";
+        String targetPath = parent.isEmpty() ? cleanedNew : parent + "/" + cleanedNew;
+        if (targetPath.equals(oldPath)) {
+            return;
+        }
+        store.update(state -> {
+            Set<String> existing = collectFolders(state);
+            if (existing.contains(targetPath)) {
+                throw ApiException.conflict("FOLDER_EXISTS", "目录「" + targetPath + "」已存在。");
+            }
+            LinkedHashSet<String> rebuilt = new LinkedHashSet<>();
+            for (String folder : state.getFolders()) {
+                String normalized;
+                try {
+                    normalized = normalizeFolderPath(folder);
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                if (normalized.isEmpty()) {
+                    continue;
+                }
+                addPathAndAncestors(rebuilt, replacePrefix(normalized, oldPath, targetPath));
+            }
+            String now = Instant.now().toString();
+            for (ConnectionProfile c : state.getConnections()) {
+                String group = folderOf(c);
+                if (isInSubtree(group, oldPath)) {
+                    String moved = replacePrefix(group, oldPath, targetPath);
+                    c.setGroup(moved.isEmpty() ? ROOT_GROUP : moved);
+                    c.setUpdatedAt(now);
+                }
+                addPathAndAncestors(rebuilt, folderOf(c));
+            }
+            addPathAndAncestors(rebuilt, targetPath);
+            state.setFolders(new ArrayList<>(rebuilt));
+            return null;
+        });
+    }
+
+    /**
+     * Deletes a directory and its subdirectories. Connections inside are moved
+     * to the parent directory (or the root) and are never deleted.
+     */
+    public void deleteFolder(String rawPath) {
+        String path = normalizeFolderPath(rawPath);
+        if (path.isEmpty()) {
+            throw ApiException.badRequest("FOLDER_NAME_INVALID", "根目录不能删除。");
+        }
+        store.update(state -> {
+            String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+            String now = Instant.now().toString();
+            for (ConnectionProfile c : state.getConnections()) {
+                String group = folderOf(c);
+                if (isInSubtree(group, path)) {
+                    c.setGroup(parent.isEmpty() ? ROOT_GROUP : parent);
+                    c.setUpdatedAt(now);
+                }
+            }
+            LinkedHashSet<String> rebuilt = new LinkedHashSet<>();
+            for (String folder : state.getFolders()) {
+                String normalized;
+                try {
+                    normalized = normalizeFolderPath(folder);
+                } catch (RuntimeException ex) {
+                    continue;
+                }
+                if (normalized.isEmpty() || isInSubtree(normalized, path)) {
+                    continue;
+                }
+                addPathAndAncestors(rebuilt, normalized);
+            }
+            for (ConnectionProfile c : state.getConnections()) {
+                addPathAndAncestors(rebuilt, folderOf(c));
+            }
+            state.setFolders(new ArrayList<>(rebuilt));
+            return null;
+        });
+    }
+
+    /** Moves a connection into the given directory (root when blank/"默认"). */
+    public ConnectionDto moveConnection(String id, String targetFolder) {
+        String target = normalizeFolderPath(targetFolder);
+        return store.update(state -> {
+            ConnectionProfile profile = find(state, id);
+            profile.setGroup(target.isEmpty() ? ROOT_GROUP : target);
+            profile.setUpdatedAt(Instant.now().toString());
+            addWithAncestors(state, target);
+            return toDto(profile);
+        });
+    }
+
+    private Set<String> collectFolders(AppState state) {
+        Set<String> set = new LinkedHashSet<>();
+        for (String folder : state.getFolders()) {
+            try {
+                addPathAndAncestors(set, normalizeFolderPath(folder));
+            } catch (RuntimeException ignored) {
+                // Ignore legacy invalid entries rather than breaking the whole tree.
+            }
+        }
+        for (ConnectionProfile c : state.getConnections()) {
+            try {
+                addPathAndAncestors(set, folderOf(c));
+            } catch (RuntimeException ignored) {
+                // Ignore invalid legacy group values.
+            }
+        }
+        List<String> sorted = new ArrayList<>(set);
+        sorted.sort(String.CASE_INSENSITIVE_ORDER);
+        return new LinkedHashSet<>(sorted);
+    }
+
+    private void addWithAncestors(AppState state, String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        LinkedHashSet<String> rebuilt = new LinkedHashSet<>();
+        for (String folder : state.getFolders()) {
+            try {
+                addPathAndAncestors(rebuilt, normalizeFolderPath(folder));
+            } catch (RuntimeException ignored) {
+                // skip malformed legacy entries
+            }
+        }
+        addPathAndAncestors(rebuilt, path);
+        state.setFolders(new ArrayList<>(rebuilt));
+    }
+
+    private static void addPathAndAncestors(Set<String> target, String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        String[] segments = path.split("/");
+        String acc = "";
+        for (String segment : segments) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+            acc = acc.isEmpty() ? segment : acc + "/" + segment;
+            target.add(acc);
+        }
+    }
+
+    private static boolean isInSubtree(String path, String root) {
+        return path != null && (path.equals(root) || path.startsWith(root + "/"));
+    }
+
+    private static String replacePrefix(String path, String oldPrefix, String newPrefix) {
+        if (path.equals(oldPrefix)) {
+            return newPrefix;
+        }
+        if (path.startsWith(oldPrefix + "/")) {
+            return newPrefix + path.substring(oldPrefix.length());
+        }
+        return path;
+    }
+
     private void validate(ConnectionRequest req) {
         if (req == null) {
             throw ApiException.badRequest("CONNECTION_INVALID", "连接信息不能为空。");
@@ -204,8 +454,8 @@ public class ConnectionService {
         if (req.authType() == null) {
             throw ApiException.badRequest("CONNECTION_AUTH_REQUIRED", "认证方式不能为空。");
         }
-        if (req.group() != null && req.group().trim().length() > 40) {
-            throw ApiException.badRequest("CONNECTION_GROUP_TOO_LONG", "分组名称过长。");
+        if (req.group() != null) {
+            normalizeFolderPath(req.group());
         }
         if (req.description() != null && req.description().trim().length() > 300) {
             throw ApiException.badRequest("CONNECTION_DESC_TOO_LONG", "备注过长。");
@@ -222,7 +472,8 @@ public class ConnectionService {
         profile.setUsername(req.username().trim());
         profile.setAuthType(req.authType());
         profile.setHostKeyPolicy(req.hostKeyPolicy() == null ? HostKeyPolicy.ACCEPT_NEW : req.hostKeyPolicy());
-        profile.setGroup(req.group() == null || req.group().isBlank() ? "默认" : req.group().trim());
+        String folderPath = normalizeFolderPath(req.group());
+        profile.setGroup(folderPath.isEmpty() ? ROOT_GROUP : folderPath);
         String keyPath = req.privateKeyPath() == null || req.privateKeyPath().isBlank() ? null : req.privateKeyPath().trim();
         profile.setPrivateKeyPath(keyPath);
         profile.setDescription(req.description() == null || req.description().isBlank() ? null : req.description().trim());

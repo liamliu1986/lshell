@@ -4,6 +4,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.dto.ProviderDtos.RoutingDto;
+import com.lshell.service.ConnectionService;
 import com.lshell.ui.Widgets.CardPanel;
 
 import javax.swing.BorderFactory;
@@ -29,8 +30,13 @@ import java.awt.Font;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -48,6 +54,8 @@ public class ConnectionSidebar extends JPanel {
     private final JLabel aiDot = new JLabel("●");
 
     private final List<ConnectionDto> all = new ArrayList<>();
+    private final List<String> folders = new ArrayList<>();
+    private final Set<String> collapsedFolders = new HashSet<>();
     private String activeConnectionId;
 
     private Runnable onNewConnection = () -> {
@@ -57,6 +65,12 @@ public class ConnectionSidebar extends JPanel {
     private Runnable onOpenSettings = () -> {
     };
     private Runnable onCheckUpdates = () -> {
+    };
+    private Consumer<String> onCreateFolder = parent -> {
+    };
+    private BiConsumer<String, String> onRenameFolder = (path, name) -> {
+    };
+    private Consumer<String> onDeleteFolder = path -> {
     };
     private Consumer<ConnectionDto> onConnect = c -> {
     };
@@ -138,6 +152,16 @@ public class ConnectionSidebar extends JPanel {
         newBtn.addActionListener(e -> onNewConnection.run());
         actionsWrap.add(newBtn, BorderLayout.CENTER);
 
+        JButton folderBtn = new JButton(Icons.of("folder", 16, Theme.TEXT_SOFT));
+        folderBtn.setToolTipText("新建目录（支持多级，如：生产环境/电商）");
+        folderBtn.setFocusable(false);
+        folderBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        folderBtn.setPreferredSize(new Dimension(36, 36));
+        folderBtn.putClientProperty(Widgets.STYLE, "arc: 10; borderWidth: 1; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #13203a; borderColor: #2b3d5a; hoverBackground: #1a2c4c; pressedBackground: #0f1a2f;"
+                + " margin: 0, 0, 0, 0;");
+        folderBtn.addActionListener(e -> onCreateFolder.accept(""));
+
         JButton importBtn = new JButton(Icons.of("download", 16, Theme.TEXT_SOFT));
         importBtn.setToolTipText("从 ~/.ssh/config 导入");
         importBtn.setFocusable(false);
@@ -147,7 +171,10 @@ public class ConnectionSidebar extends JPanel {
                 + " background: #13203a; borderColor: #2b3d5a; hoverBackground: #1a2c4c; pressedBackground: #0f1a2f;"
                 + " margin: 0, 0, 0, 0;");
         importBtn.addActionListener(e -> onImport.run());
-        actionsWrap.add(importBtn, BorderLayout.EAST);
+        JPanel eastActions = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        eastActions.add(folderBtn);
+        eastActions.add(importBtn);
+        actionsWrap.add(eastActions, BorderLayout.EAST);
         top.add(actionsWrap, BorderLayout.CENTER);
 
         JPanel sectionRow = Widgets.transparent(new BorderLayout());
@@ -234,6 +261,21 @@ public class ConnectionSidebar extends JPanel {
         } : callback;
     }
 
+    public void setOnCreateFolder(Consumer<String> callback) {
+        this.onCreateFolder = callback == null ? parent -> {
+        } : callback;
+    }
+
+    public void setOnRenameFolder(BiConsumer<String, String> callback) {
+        this.onRenameFolder = callback == null ? (path, name) -> {
+        } : callback;
+    }
+
+    public void setOnDeleteFolder(Consumer<String> callback) {
+        this.onDeleteFolder = callback == null ? path -> {
+        } : callback;
+    }
+
     public void setOnConnect(Consumer<ConnectionDto> callback) {
         this.onConnect = callback == null ? c -> {
         } : callback;
@@ -252,10 +294,13 @@ public class ConnectionSidebar extends JPanel {
     /** Reloads connections and AI status from the workspace store. */
     public void refresh() {
         all.clear();
+        folders.clear();
         try {
             all.addAll(context.connections.list());
+            folders.addAll(context.connections.listFolders());
         } catch (RuntimeException ex) {
             all.clear();
+            folders.clear();
         }
         // Drop an active highlight if that connection no longer exists.
         if (activeConnectionId != null && all.stream().noneMatch(c -> c.id().equals(activeConnectionId))) {
@@ -304,27 +349,38 @@ public class ConnectionSidebar extends JPanel {
 
     private void rebuild() {
         String query = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
-        List<ConnectionDto> shown = new ArrayList<>();
+        Map<String, List<String>> childFolders = new HashMap<>();
+        for (String path : folders) {
+            childFolders.computeIfAbsent(parentOf(path), k -> new ArrayList<>()).add(path);
+        }
+        for (List<String> children : childFolders.values()) {
+            children.sort(String.CASE_INSENSITIVE_ORDER);
+        }
+        Map<String, List<ConnectionDto>> directConnections = new HashMap<>();
         for (ConnectionDto c : all) {
-            if (query.isEmpty() || matches(c, query)) {
-                shown.add(c);
+            directConnections.computeIfAbsent(folderPathOf(c), k -> new ArrayList<>()).add(c);
+        }
+        int matchedCount = 0;
+        if (query.isEmpty()) {
+            matchedCount = all.size();
+        } else {
+            for (ConnectionDto c : all) {
+                if (matches(c, query) || folderAncestorMatches(folderPathOf(c), query)) {
+                    matchedCount++;
+                }
             }
         }
-        countLabel.setText(String.valueOf(shown.size()));
+        countLabel.setText(String.valueOf(matchedCount));
         listColumn.removeAll();
-        if (all.isEmpty()) {
+        int[] rendered = {0};
+        if (all.isEmpty() && folders.isEmpty()) {
             listColumn.add(buildEmptyState("server", Theme.ACCENT, "还没有连接",
                     "点击「新建连接」添加服务器，或从 ~/.ssh/config 一键导入。"));
-        } else if (shown.isEmpty()) {
-            listColumn.add(buildEmptyState("search", Theme.TEXT_MUTED, "未找到匹配的连接",
-                    "换个关键词试试，支持按名称、主机、用户名和分组搜索。"));
         } else {
-            for (int i = 0; i < shown.size(); i++) {
-                ConnectionDto c = shown.get(i);
-                listColumn.add(buildItem(c));
-                if (i < shown.size() - 1) {
-                    listColumn.add(Box.createVerticalStrut(8));
-                }
+            renderTree("", 0, query, childFolders, directConnections, rendered);
+            if (!query.isEmpty() && rendered[0] == 0) {
+                listColumn.add(buildEmptyState("search", Theme.TEXT_MUTED, "未找到匹配的连接",
+                        "换个关键词试试，支持按名称、主机、用户名和目录搜索。"));
             }
         }
         listColumn.add(Box.createVerticalGlue());
@@ -332,6 +388,91 @@ public class ConnectionSidebar extends JPanel {
         listColumn.repaint();
     }
 
+    private void renderTree(String parentPath, int depth, String query, Map<String, List<String>> childFolders,
+                            Map<String, List<ConnectionDto>> directConnections, int[] rendered) {
+        for (String child : childFolders.getOrDefault(parentPath, List.of())) {
+            if (!query.isEmpty() && !subtreeHasMatch(child, query, childFolders, directConnections)) {
+                continue;
+            }
+            boolean expanded = !collapsedFolders.contains(child);
+            listColumn.add(buildFolderRow(child, depth, expanded, countConnections(child, childFolders, directConnections)));
+            rendered[0]++;
+            listColumn.add(Box.createVerticalStrut(5));
+            if (expanded) {
+                renderTree(child, depth + 1, query, childFolders, directConnections, rendered);
+            }
+        }
+        boolean includeAll = query.isEmpty() || (!parentPath.isEmpty() && folderAncestorMatches(parentPath, query));
+        for (ConnectionDto c : directConnections.getOrDefault(parentPath, List.of())) {
+            if (!includeAll && !matches(c, query)) {
+                continue;
+            }
+            listColumn.add(buildItem(c, depth));
+            rendered[0]++;
+            listColumn.add(Box.createVerticalStrut(6));
+        }
+    }
+
+    private boolean subtreeHasMatch(String folderPath, String query, Map<String, List<String>> childFolders,
+                                    Map<String, List<ConnectionDto>> directConnections) {
+        if (folderAncestorMatches(folderPath, query)) {
+            return true;
+        }
+        for (ConnectionDto c : directConnections.getOrDefault(folderPath, List.of())) {
+            if (matches(c, query)) {
+                return true;
+            }
+        }
+        for (String child : childFolders.getOrDefault(folderPath, List.of())) {
+            if (subtreeHasMatch(child, query, childFolders, directConnections)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int countConnections(String folderPath, Map<String, List<String>> childFolders,
+                                 Map<String, List<ConnectionDto>> directConnections) {
+        int count = directConnections.getOrDefault(folderPath, List.of()).size();
+        for (String child : childFolders.getOrDefault(folderPath, List.of())) {
+            count += countConnections(child, childFolders, directConnections);
+        }
+        return count;
+    }
+
+    private static boolean folderAncestorMatches(String path, String query) {
+        if (path == null || path.isEmpty() || query == null || query.isEmpty()) {
+            return false;
+        }
+        for (String segment : path.split("/")) {
+            if (segment.toLowerCase(Locale.ROOT).contains(query)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String leafName(String path) {
+        int idx = path.lastIndexOf('/');
+        return idx >= 0 ? path.substring(idx + 1) : path;
+    }
+
+    private static String parentOf(String path) {
+        int idx = path.lastIndexOf('/');
+        return idx >= 0 ? path.substring(0, idx) : "";
+    }
+
+    private static String folderPathOf(ConnectionDto c) {
+        String group = c.group();
+        if (group == null || group.isBlank() || ConnectionService.ROOT_GROUP.equals(group.trim())) {
+            return "";
+        }
+        try {
+            return ConnectionService.normalizeFolderPath(group);
+        } catch (RuntimeException ex) {
+            return "";
+        }
+    }
     private boolean matches(ConnectionDto c, String query) {
         return contains(c.name(), query) || contains(c.host(), query) || contains(c.username(), query)
                 || contains(c.group(), query) || contains(c.description(), query);
@@ -365,12 +506,74 @@ public class ConnectionSidebar extends JPanel {
         return panel;
     }
 
-    private JComponent buildItem(ConnectionDto c) {
+    private JComponent buildFolderRow(String path, int depth, boolean expanded, int count) {
+        String leaf = leafName(path);
+        Color baseBg = new Color(0x0c1628);
+        Color baseBorder = new Color(0x1a2a44);
+        CardPanel row = Widgets.card(baseBg, baseBorder, 11);
+        row.setLayout(new BorderLayout(6, 0));
+        row.setBorder(BorderFactory.createEmptyBorder(6, 8 + depth * 14, 6, 4));
+        row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        JPanel left = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 3, 0));
+        left.add(new JLabel(Icons.of(expanded ? "chevron-down" : "chevron-right", 12, Theme.TEXT_MUTED)));
+        left.add(new JLabel(Icons.of("folder", 14, new Color(0x7dd3fc))));
+        int nameWidth = Math.max(64, 112 - depth * 12);
+        JLabel nameLabel = Widgets.boldLabel(Widgets.ellipsis(leaf, Theme.uiBold(12.5f), nameWidth), 12.5f, Theme.TEXT_SOFT);
+        nameLabel.setToolTipText(path);
+        left.add(nameLabel);
+        row.add(left, BorderLayout.CENTER);
+
+        JPanel actions = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        JLabel folderCount = Widgets.label(String.valueOf(count), 10.5f, Theme.TEXT_FAINT);
+        folderCount.setPreferredSize(new Dimension(18, 20));
+        folderCount.setHorizontalAlignment(SwingConstants.CENTER);
+        actions.add(folderCount);
+        JButton rename = miniIconButton("edit", "重命名目录", Theme.TEXT_MUTED);
+        rename.addActionListener(e -> onRenameFolder.accept(path, leaf));
+        JButton delete = miniIconButton("trash", "删除目录", new Color(0xc0848c));
+        delete.addActionListener(e -> onDeleteFolder.accept(path));
+        actions.add(rename);
+        actions.add(delete);
+        row.add(actions, BorderLayout.EAST);
+        row.setToolTipText("点击展开/折叠目录 " + path);
+        // Match CardPanel's default alignment so BoxLayout stretches folder rows to the sidebar width.
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        MouseAdapter folderMouse = new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                row.setColors(Theme.BG_CARD_HOVER, Theme.BORDER_STRONG);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                if (!row.contains(SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), row))) {
+                    row.setColors(baseBg, baseBorder);
+                }
+            }
+
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getButton() == MouseEvent.BUTTON1) {
+                    if (!collapsedFolders.remove(path)) {
+                        collapsedFolders.add(path);
+                    }
+                    rebuild();
+                }
+            }
+        };
+        row.addMouseListener(folderMouse);
+        installCardMouseHandler(left, folderMouse);
+        return row;
+    }
+
+    private JComponent buildItem(ConnectionDto c, int depth) {
         boolean active = c.id().equals(activeConnectionId);
         CardPanel card = Widgets.card(active ? Theme.BG_CARD_HOVER : Theme.BG_CARD,
                 active ? Theme.BORDER_STRONG : Theme.BORDER, 13);
         card.setLayout(new BorderLayout(9, 0));
-        card.setBorder(BorderFactory.createEmptyBorder(9, 9, 9, 6));
+        card.setBorder(BorderFactory.createEmptyBorder(9, 9 + depth * 14, 9, 6));
         card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         JComponent tile = Widgets.iconTile(Icons.of("server", 16, active ? Theme.ACCENT_BRIGHT : Theme.ACCENT),
@@ -380,11 +583,12 @@ public class ConnectionSidebar extends JPanel {
         JPanel texts = Widgets.transparent(new BorderLayout(0, 3));
         JPanel nameRow = Widgets.transparent(new BorderLayout(5, 0));
         String name = c.name() == null ? "" : c.name();
-        JLabel nameLabel = Widgets.boldLabel(Widgets.ellipsis(name, Theme.uiBold(13), 108), 13, Theme.TEXT);
+        int nameWidth = Math.max(64, 108 - depth * 12);
+        JLabel nameLabel = Widgets.boldLabel(Widgets.ellipsis(name, Theme.uiBold(13), nameWidth), 13, Theme.TEXT);
         nameLabel.setToolTipText(name);
         nameRow.add(nameLabel, BorderLayout.CENTER);
         String group = c.group();
-        if (group != null && !group.isBlank() && !"默认".equals(group)) {
+        if (depth == 0 && group != null && !group.isBlank() && !ConnectionService.ROOT_GROUP.equals(group)) {
             String shortGroup = group.length() > 7 ? group.substring(0, 6) + "…" : group;
             JLabel badge = Widgets.badge(shortGroup, new Color(0xa5b4fc), new Color(0x1c2450));
             nameRow.add(badge, BorderLayout.EAST);
@@ -392,7 +596,8 @@ public class ConnectionSidebar extends JPanel {
         texts.add(nameRow, BorderLayout.NORTH);
 
         String target = c.username() + "@" + c.host() + ":" + c.port();
-        JLabel hostLabel = Widgets.monoLabel(Widgets.ellipsis(target, Theme.mono(11), 126), 11, Theme.TEXT_MUTED);
+        int hostWidth = Math.max(84, 126 - depth * 12);
+        JLabel hostLabel = Widgets.monoLabel(Widgets.ellipsis(target, Theme.mono(11), hostWidth), 11, Theme.TEXT_MUTED);
         hostLabel.setToolTipText(target);
         texts.add(hostLabel, BorderLayout.CENTER);
         card.add(texts, BorderLayout.CENTER);
@@ -406,7 +611,8 @@ public class ConnectionSidebar extends JPanel {
         actions.add(delete);
         card.add(actions, BorderLayout.EAST);
 
-        card.setToolTipText("点击连接 " + target);
+        String folderPath = folderPathOf(c);
+        card.setToolTipText("点击连接 " + target + (folderPath.isEmpty() ? "" : " · 目录：" + folderPath));
         MouseAdapter cardMouse = new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
@@ -436,7 +642,6 @@ public class ConnectionSidebar extends JPanel {
         installCardMouseHandler(texts, cardMouse);
         return card;
     }
-
     private static void installCardMouseHandler(Component component, MouseAdapter handler) {
         if (component == null || component instanceof JButton) {
             return;
