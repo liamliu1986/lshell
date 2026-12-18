@@ -13,7 +13,9 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
@@ -61,6 +63,8 @@ public class ConnectionSidebar extends JPanel {
     private Runnable onNewConnection = () -> {
     };
     private Runnable onImport = () -> {
+    };
+    private Runnable onImportFinalShell = () -> {
     };
     private Runnable onOpenSettings = () -> {
     };
@@ -163,14 +167,21 @@ public class ConnectionSidebar extends JPanel {
         folderBtn.addActionListener(e -> onCreateFolder.accept(""));
 
         JButton importBtn = new JButton(Icons.of("download", 16, Theme.TEXT_SOFT));
-        importBtn.setToolTipText("从 ~/.ssh/config 导入");
+        importBtn.setToolTipText("导入连接（~/.ssh/config 或 FinalShell）");
         importBtn.setFocusable(false);
         importBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         importBtn.setPreferredSize(new Dimension(36, 36));
         importBtn.putClientProperty(Widgets.STYLE, "arc: 10; borderWidth: 1; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #13203a; borderColor: #2b3d5a; hoverBackground: #1a2c4c; pressedBackground: #0f1a2f;"
                 + " margin: 0, 0, 0, 0;");
-        importBtn.addActionListener(e -> onImport.run());
+        JPopupMenu importMenu = new JPopupMenu();
+        JMenuItem sshConfigItem = new JMenuItem("从 ~/.ssh/config 导入");
+        sshConfigItem.addActionListener(e -> onImport.run());
+        JMenuItem finalShellItem = new JMenuItem("从 FinalShell 导入连接");
+        finalShellItem.addActionListener(e -> onImportFinalShell.run());
+        importMenu.add(sshConfigItem);
+        importMenu.add(finalShellItem);
+        importBtn.addActionListener(e -> importMenu.show(importBtn, 0, importBtn.getHeight()));
         JPanel eastActions = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         eastActions.add(folderBtn);
         eastActions.add(importBtn);
@@ -248,6 +259,11 @@ public class ConnectionSidebar extends JPanel {
 
     public void setOnImport(Runnable callback) {
         this.onImport = callback == null ? () -> {
+        } : callback;
+    }
+
+    public void setOnImportFinalShell(Runnable callback) {
+        this.onImportFinalShell = callback == null ? () -> {
         } : callback;
     }
 

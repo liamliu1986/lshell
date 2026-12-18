@@ -3,6 +3,7 @@ package com.lshell.ui;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AuthType;
+import com.lshell.service.FinalShellImporter;
 import com.lshell.update.DesktopUpdateService;
 import com.lshell.update.UpdateSupport;
 import com.lshell.update.UpdateSupport.UpdateInfo;
@@ -65,6 +66,7 @@ public class MainFrame extends JFrame {
         sidebar.setPreferredSize(new Dimension(278, 720));
         sidebar.setOnNewConnection(this::newConnection);
         sidebar.setOnImport(this::importSshConfig);
+        sidebar.setOnImportFinalShell(this::importFinalShellConnections);
         sidebar.setOnOpenSettings(this::openSettings);
         sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
         sidebar.setOnCreateFolder(this::createFolder);
@@ -270,6 +272,43 @@ public class MainFrame extends JFrame {
                     }
                 } catch (Exception ex) {
                     toasts.error("导入 ~/.ssh/config 失败：" + errorMessage(ex));
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void importFinalShellConnections() {
+        toasts.info("正在从 FinalShell 导入连接…");
+        SwingWorker<FinalShellImporter.ImportResult, Void> worker = new SwingWorker<>() {
+            @Override
+            protected FinalShellImporter.ImportResult doInBackground() {
+                return new FinalShellImporter().importConnections(context.connections);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    FinalShellImporter.ImportResult result = get();
+                    sidebar.refresh();
+                    StringBuilder msg = new StringBuilder();
+                    msg.append("已从 FinalShell 导入 ").append(result.importedConnections()).append(" 个连接");
+                    if (result.importedFolders() > 0) {
+                        msg.append("、").append(result.importedFolders()).append(" 个目录");
+                    }
+                    if (result.skippedConnections() > 0 || result.skippedFolders() > 0) {
+                        int skipped = result.skippedConnections() + result.skippedFolders();
+                        msg.append("，跳过 ").append(skipped).append(" 项");
+                    }
+                    msg.append("。");
+                    toasts.success(msg.toString());
+                    if (!result.warnings().isEmpty()) {
+                        for (String warning : result.warnings()) {
+                            System.out.println("[FinalShell import] " + warning);
+                        }
+                    }
+                } catch (Exception ex) {
+                    toasts.error("从 FinalShell 导入失败：" + errorMessage(ex));
                 }
             }
         };

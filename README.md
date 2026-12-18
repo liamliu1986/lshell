@@ -11,6 +11,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 ## 功能特性
 
 - **SSH 连接管理（目录树）**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
+- **从 FinalShell 导入**：桌面端点击侧边栏导入按钮 → “从 FinalShell 导入连接”，自动读取本机 `%LOCALAPPDATA%\finalshell\conn`（macOS / Linux 对应默认目录）下的全部连接与目录树，解密 FinalShell 保存的密码并以 Lshell 的 AES-256-GCM 重新加密保存；目录层级与中文目录名完整保留，空目录同样创建；RDP / 本地终端等非 SSH 连接会跳过并提示；重复连接自动跳过。
 - **连接目录树**：支持多级目录管理（路径用 `/` 分隔，如 `生产环境/电商/Web`），目录可展开 / 折叠、新建子目录、重命名、删除；删除目录时其中的连接自动移动到上级目录而不会丢失连接；新建或编辑连接时可选择已有目录或直接输入多级路径，导入的主机自动归入 `SSH Config` 目录。桌面端侧边栏与 Android 连接面板均以树形缩进展示。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
 - **内置 Nerd Font**：桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统额外安装字体即可完整显示 zsh / oh-my-zsh / Powerlevel10k 等主题中的 Powerline 分隔符与 Nerd Font 图标。
@@ -66,7 +67,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.4.exe
+dist\Lshell-Setup-0.1.5.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -109,7 +110,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.1.4.apk
+dist\Lshell-Android-0.1.5.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
