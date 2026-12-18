@@ -12,6 +12,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 
 - **SSH 连接管理**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
+- **内置 Nerd Font**：桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统额外安装字体即可完整显示 zsh / oh-my-zsh / Powerlevel10k 等主题中的 Powerline 分隔符与 Nerd Font 图标。
 - **主机密钥校验**：每个工作区独立维护 `known_hosts`。支持“首次信任”（自动保存新主机密钥）和“严格校验”两种策略；主机密钥发生变化时始终拒绝连接。
 - **AI 助手（OpenAI 兼容接口 / Anthropic Messages API）**：
   - 支持配置多个模型供应商，API Key 使用 **AES-256-GCM** 加密后保存在本机。
@@ -63,7 +64,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.1.exe
+dist\Lshell-Setup-0.1.2.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -93,6 +94,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 - 交互式终端（xterm.js）；
 - AI 助手：OpenAI 兼容接口 / Anthropic API、多供应商与路由设置、“测试连接 / 获取模型”、命令卡片“拒绝 / 执行”审批；点击执行后自动收起 AI 面板并切换到终端，命令直接在当前打开的 Shell 中实时可见地运行；
 - 底部命令输入框：AI Ghost 补全建议，点击“采纳”（或外接键盘 `Tab`）接受后发送；支持最近命令上下文。
+- 终端内置 JetBrainsMono Nerd Font Mono 字体（随 APK 打包在 `assets/www/fonts`），zsh 提示符中的 Powerline 分段与 Nerd 图标可完整显示。
 
 ```powershell
 # 需要 JDK 17+ 与 Android SDK（platforms;android-35、build-tools;35.0.0）
@@ -103,7 +105,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.1.1.apk
+dist\Lshell-Android-0.1.2.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。

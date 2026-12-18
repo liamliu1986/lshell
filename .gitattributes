@@ -1,5 +1,6 @@
 * text=auto
 *.ico binary
+*.ttf binary
 *.jar binary
 *.exe binary
 *.ps1 text eol=crlf

@@ -241,7 +241,7 @@ function attachTerminal(info, conn) {
 
     const term = new Terminal({
         cursorBlink: true,
-        fontFamily: "'JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
+        fontFamily: "'Lshell Nerd Mono','JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
         fontSize: 13,
         lineHeight: 1.25,
         scrollback: 3000,
@@ -281,6 +281,12 @@ function attachTerminal(info, conn) {
     updateAiInputState();
     refreshWelcome();
     setTimeout(resizeTerminal, 120);
+    // Re-measure once the bundled Nerd Font has finished loading so glyphs get the right cell width.
+    if (document.fonts && document.fonts.load) {
+        document.fonts.load('13px "Lshell Nerd Mono"').then(() => {
+            if (state.active && state.active.sessionId === info.id) resizeTerminal();
+        }).catch(() => {});
+    }
 }
 
 function resizeTerminal() {
@@ -1575,5 +1581,11 @@ async function loadAll() {
 window.addEventListener('DOMContentLoaded', () => {
     bindEvents();
     showWelcome();
-    loadAll().catch(err => toast('初始化失败：' + (err.message || err), 'error'));
+    const preload = (document.fonts && document.fonts.load)
+        ? Promise.all([
+            document.fonts.load('13px "Lshell Nerd Mono"'),
+            document.fonts.load('700 13px "Lshell Nerd Mono"')
+        ]).catch(() => {})
+        : Promise.resolve();
+    preload.then(loadAll).catch(err => toast('初始化失败：' + (err.message || err), 'error'));
 });

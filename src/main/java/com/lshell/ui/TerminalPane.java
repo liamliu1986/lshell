@@ -1,8 +1,12 @@
 package com.lshell.ui;
 
+import com.jediterm.terminal.TextStyle;
 import com.jediterm.terminal.model.LinesStorage;
+import com.jediterm.terminal.model.StyleState;
 import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jediterm.terminal.ui.JediTermWidget;
+import com.jediterm.terminal.ui.TerminalPanel;
+import com.jediterm.terminal.ui.settings.SettingsProvider;
 import com.lshell.ssh.SshTerminalSession;
 
 import javax.swing.JPanel;
@@ -10,6 +14,7 @@ import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
 
 /**
  * One live terminal tab: a JediTerm emulator widget wired directly to an
@@ -28,7 +33,13 @@ public class TerminalPane extends JPanel {
         setBackground(TERMINAL_BG);
         setOpaque(true);
 
-        widget = new JediTermWidget(120, 32, new DarkTerminalSettings());
+        widget = new JediTermWidget(120, 32, new DarkTerminalSettings()) {
+            @Override
+            protected TerminalPanel createTerminalPanel(SettingsProvider settingsProvider, StyleState styleState,
+                                                        TerminalTextBuffer textBuffer) {
+                return new FallbackTerminalPanel(settingsProvider, textBuffer, styleState);
+            }
+        };
         widget.setBackground(TERMINAL_BG);
         widget.setTtyConnector(session);
         add(widget, BorderLayout.CENTER);
@@ -105,5 +116,51 @@ public class TerminalPane extends JPanel {
     @Override
     public Dimension getMinimumSize() {
         return new Dimension(200, 120);
+    }
+
+    /**
+     * Terminal panel with per-run font fallback: the bundled Nerd Font Mono
+     * renders ASCII, Powerline and Nerd icons, while CJK text falls back to the
+     * CJK-capable monospace family and emoji fall back to a system symbol font.
+     */
+    private static final class FallbackTerminalPanel extends TerminalPanel {
+
+        private FallbackTerminalPanel(SettingsProvider settingsProvider, TerminalTextBuffer textBuffer,
+                                      StyleState styleState) {
+            super(settingsProvider, textBuffer, styleState);
+        }
+
+        @Override
+        protected Font getFontToDisplay(char[] chars, int start, int end, TextStyle style) {
+            Font base = super.getFontToDisplay(chars, start, end, style);
+            if (base == null || start >= end || base.canDisplayUpTo(chars, start, end) == -1) {
+                return base;
+            }
+            if (needsCjkFont(chars, start, end)) {
+                Font cjk = Theme.mono(base.getSize2D()).deriveFont(base.getStyle());
+                if (cjk.canDisplayUpTo(chars, start, end) == -1) {
+                    return cjk;
+                }
+            }
+            Font fallback = Theme.displayFallback(chars, start, end, base.getSize2D(), base.getStyle());
+            return fallback != null ? fallback : base;
+        }
+
+        private static boolean needsCjkFont(char[] chars, int start, int end) {
+            for (int i = start; i < end; ) {
+                int cp = Character.codePointAt(chars, i, end);
+                i += Character.charCount(cp);
+                Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+                if (script == Character.UnicodeScript.HAN
+                        || script == Character.UnicodeScript.HIRAGANA
+                        || script == Character.UnicodeScript.KATAKANA
+                        || script == Character.UnicodeScript.HANGUL
+                        || (cp >= 0x3000 && cp <= 0x303F)
+                        || (cp >= 0xFF00 && cp <= 0xFFEF)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

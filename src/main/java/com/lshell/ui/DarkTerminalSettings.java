@@ -27,7 +27,7 @@ public class DarkTerminalSettings extends DefaultSettingsProvider {
 
     @Override
     public Font getTerminalFont() {
-        return Theme.mono(fontSize);
+        return Theme.terminalFont(fontSize);
     }
 
     @Override

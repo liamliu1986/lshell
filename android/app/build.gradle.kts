@@ -5,7 +5,7 @@ plugins {
     id("com.android.application")
 }
 
-val lshellVersion = "0.1.1"
+val lshellVersion = "0.1.2"
 val keystorePath = System.getenv("LSHELL_KEYSTORE")
 
 // Android counterpart of the desktop application. Shared core sources (models,
@@ -45,7 +45,7 @@ android {
         applicationId = "com.lshell.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         versionName = lshellVersion
     }
 

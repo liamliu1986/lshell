@@ -1,3 +1,18 @@
+@font-face {
+    font-family: 'Lshell Nerd Mono';
+    src: url('fonts/JetBrainsMonoNerdFontMono-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: 'Lshell Nerd Mono';
+    src: url('fonts/JetBrainsMonoNerdFontMono-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+}
+
 :root {
     --bg: #070d19;
     --bg-panel: #0b1322;
@@ -17,7 +32,7 @@
     --green: #34d399;
     --red: #f87171;
     --amber: #fbbf24;
-    --mono: 'JetBrains Mono', 'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'SFMono-Regular', Consolas, monospace;
+    --mono: 'Lshell Nerd Mono', 'JetBrains Mono', 'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'SFMono-Regular', Consolas, monospace;
     --ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
 }
 

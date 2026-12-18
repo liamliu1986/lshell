@@ -10,6 +10,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.Insets;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -52,8 +53,14 @@ public final class Theme {
     public static final Font UI_BOLD;
     public static final Font MONO_FONT;
     private static final String MONO_FAMILY;
+    private static final String NERD_FAMILY;
+    private static final boolean NERD_AVAILABLE;
 
     static {
+        // Bundle JetBrainsMono Nerd Font Mono so zsh/powerline glyphs render out
+        // of the box on machines that do not have a Nerd Font installed.
+        registerBundledFont("/fonts/JetBrainsMonoNerdFontMono-Regular.ttf");
+        registerBundledFont("/fonts/JetBrainsMonoNerdFontMono-Bold.ttf");
         Set<String> families = new HashSet<>(Arrays.asList(
                 GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
         String ui = firstAvailable(families, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
@@ -63,6 +70,24 @@ public final class Theme {
         MONO_FAMILY = firstAvailableMono(families, "JetBrains Mono", "Sarasa Mono SC",
                 "Noto Sans Mono CJK SC", "Source Han Mono SC", "NSimSun", "SimSun", "MS Gothic", "Monospaced");
         MONO_FONT = new Font(MONO_FAMILY, Font.PLAIN, 12);
+        // "JetBrainsMono NFM" is the internal family name of the bundled
+        // JetBrainsMonoNerdFontMono-*.ttf files; the longer names cover system installs.
+        String nerd = firstAvailable(families, "JetBrainsMono NFM", "JetBrainsMono Nerd Font Mono",
+                "JetBrainsMonoNL NFM", "JetBrainsMonoNL Nerd Font Mono");
+        NERD_AVAILABLE = families.contains(nerd);
+        NERD_FAMILY = NERD_AVAILABLE ? nerd : MONO_FAMILY;
+    }
+
+    private static void registerBundledFont(String resourcePath) {
+        try (InputStream in = Theme.class.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                return;
+            }
+            Font font = Font.createFont(Font.TRUETYPE_FONT, in);
+            GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(font);
+        } catch (Exception ignored) {
+            // Missing/invalid bundled font simply falls back to system monospace fonts.
+        }
     }
 
     private Theme() {
@@ -107,6 +132,37 @@ public final class Theme {
 
     public static String monoFamily() {
         return MONO_FAMILY;
+    }
+
+    /**
+     * Terminal font: bundled Nerd Font Mono (ASCII + Powerline/Nerd glyphs) when
+     * available, otherwise the regular CJK-friendly monospace family.
+     */
+    public static Font terminalFont(float size) {
+        if (NERD_AVAILABLE) {
+            return new Font(NERD_FAMILY, Font.PLAIN, 14).deriveFont(size);
+        }
+        return mono(size);
+    }
+
+    public static boolean nerdFontAvailable() {
+        return NERD_AVAILABLE;
+    }
+
+    /**
+     * Finds a fallback font able to render the characters (e.g. the emoji used
+     * by some zsh prompts) that the bundled Nerd Font does not cover.
+     */
+    public static Font displayFallback(char[] chars, int start, int end, float size, int style) {
+        String[] candidates = {"Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "Noto Emoji",
+                "Apple Color Emoji", "Dialog", "SansSerif"};
+        for (String family : candidates) {
+            Font probe = new Font(family, style, 12).deriveFont(size);
+            if (probe.canDisplayUpTo(chars, start, end) == -1) {
+                return probe;
+            }
+        }
+        return null;
     }
 
     public static Color alpha(Color color, int alpha) {
