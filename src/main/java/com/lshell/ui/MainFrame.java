@@ -4,23 +4,32 @@ import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AuthType;
 import com.lshell.service.FinalShellImporter;
+import com.lshell.ssh.SshTerminalSession;
 import com.lshell.update.DesktopUpdateService;
 import com.lshell.update.UpdateSupport;
 import com.lshell.update.UpdateSupport.UpdateInfo;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JLayeredPane;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
@@ -49,6 +58,13 @@ public class MainFrame extends JFrame {
     private final AiChatPanel chatPanel;
     private final DesktopUpdateService updateService = new DesktopUpdateService();
     private boolean updateChecking;
+    private final CardLayout viewLayout = new CardLayout();
+    private final JPanel viewDeck;
+    private final JPanel viewBar;
+    private final SystemDashboardPanel dashboardPanel;
+    private final FileManagerPanel filePanel;
+    private final java.util.Map<String, JToggleButton> viewButtons = new java.util.HashMap<>();
+    private String currentView = "terminal";
 
     public MainFrame(AppContext context) {
         super("Lshell · SSH 智能工作台");
@@ -76,17 +92,34 @@ public class MainFrame extends JFrame {
         sidebar.setOnEdit(this::editConnection);
         sidebar.setOnDelete(this::deleteConnection);
 
-        // ---- Center workspace + composer ----
+        // ---- Center workspace + composer + dashboard / file manager ----
         workspace = new TerminalWorkspace(context, this::newConnection, this::importSshConfig);
         composer = new ComposerPanel(context, workspace, toasts);
-        JPanel center = new JPanel(new BorderLayout());
-        center.setOpaque(true);
-        center.setBackground(Theme.BG_ROOT);
-        center.add(workspace, BorderLayout.CENTER);
-        center.add(composer, BorderLayout.SOUTH);
+        dashboardPanel = new SystemDashboardPanel(context, workspace);
+        filePanel = new FileManagerPanel(context, workspace, toasts);
+        JPanel terminalCard = new JPanel(new BorderLayout());
+        terminalCard.setOpaque(true);
+        terminalCard.setBackground(Theme.BG_ROOT);
+        terminalCard.add(workspace, BorderLayout.CENTER);
+        terminalCard.add(composer, BorderLayout.SOUTH);
+
+        viewDeck = new JPanel(viewLayout);
+        viewDeck.setOpaque(true);
+        viewDeck.setBackground(Theme.BG_ROOT);
+        viewDeck.add(terminalCard, "terminal");
+        viewDeck.add(dashboardPanel, "dashboard");
+        viewDeck.add(filePanel, "files");
 
         // ---- Right AI chat ----
         chatPanel = new AiChatPanel(context, workspace, toasts, this::openSettings);
+
+        viewBar = buildViewBar();
+        viewBar.setVisible(false);
+        JPanel center = new JPanel(new BorderLayout());
+        center.setOpaque(true);
+        center.setBackground(Theme.BG_ROOT);
+        center.add(viewBar, BorderLayout.NORTH);
+        center.add(viewDeck, BorderLayout.CENTER);
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG_ROOT);
@@ -377,11 +410,97 @@ public class MainFrame extends JFrame {
         workspace.openConnection(connection);
     }
 
+    private JPanel buildViewBar() {
+        JPanel bar = new JPanel(new BorderLayout(10, 0));
+        bar.setBackground(Theme.BG_PANEL);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(6, 12, 6, 12)));
+        JPanel buttons = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        ButtonGroup group = new ButtonGroup();
+        addViewButton(buttons, group, "terminal", "终端", "terminal");
+        addViewButton(buttons, group, "dashboard", "资源看板", "activity");
+        addViewButton(buttons, group, "files", "文件管理", "folder");
+        bar.add(buttons, BorderLayout.WEST);
+        JLabel hint = Widgets.label("连接已建立 · 可切换查看资源使用情况与管理远程文件", 11.5f, Theme.TEXT_FAINT);
+        bar.add(hint, BorderLayout.EAST);
+        return bar;
+    }
+
+    private void addViewButton(JPanel parent, ButtonGroup group, String key, String text, String icon) {
+        JToggleButton button = new JToggleButton(text, Icons.of(icon, 14, Theme.TEXT_MUTED)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                try {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    if (isSelected()) {
+                        g2.setColor(Theme.alpha(Theme.ACCENT, 26));
+                        g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                    } else if (getModel().isRollover()) {
+                        g2.setColor(Theme.BG_ELEVATED);
+                        g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+                    }
+                } finally {
+                    g2.dispose();
+                }
+                super.paintComponent(g);
+            }
+        };
+        button.setFocusable(false);
+        button.setContentAreaFilled(false);
+        button.setBorderPainted(false);
+        button.setOpaque(false);
+        button.setFont(Theme.uiBold(12.5f));
+        button.setForeground(Theme.TEXT_MUTED);
+        button.setIconTextGap(6);
+        button.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.addActionListener(e -> {
+            showView(key);
+            if ("dashboard".equals(key) || "files".equals(key)) {
+                button.setSelected(true);
+            }
+        });
+        group.add(button);
+        parent.add(button);
+        viewButtons.put(key, button);
+    }
+
+    private void showView(String view) {
+        if (view == null || !viewButtons.containsKey(view)) {
+            return;
+        }
+        currentView = view;
+        viewLayout.show(viewDeck, view);
+        for (java.util.Map.Entry<String, JToggleButton> entry : viewButtons.entrySet()) {
+            boolean selected = entry.getKey().equals(view);
+            entry.getValue().setSelected(selected);
+            entry.getValue().setForeground(selected ? Theme.ACCENT_BRIGHT : Theme.TEXT_MUTED);
+        }
+        dashboardPanel.setActive("dashboard".equals(view));
+        filePanel.setActive("files".equals(view));
+    }
+
     private void onActiveSessionChanged() {
         ConnectionDto active = workspace.activeConnection();
         sidebar.setActiveConnectionId(active == null ? null : active.id());
         composer.refreshAvailability();
         chatPanel.refreshSessionState();
+        SshTerminalSession session = workspace.activeSession();
+        boolean hasSession = session != null;
+        viewBar.setVisible(hasSession);
+        dashboardPanel.setSession(session);
+        filePanel.setSession(session);
+        if (!hasSession) {
+            if (!"terminal".equals(currentView)) {
+                showView("terminal");
+            }
+        } else if ("dashboard".equals(currentView)) {
+            dashboardPanel.setActive(true);
+        } else if ("files".equals(currentView)) {
+            filePanel.setActive(true);
+        }
         setTitle(active == null ? "Lshell · SSH 智能工作台"
                 : "Lshell · " + active.name() + " — " + active.username() + "@" + active.host());
     }

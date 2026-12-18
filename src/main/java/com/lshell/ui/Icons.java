@@ -132,6 +132,9 @@ public final class Icons {
                 line(g, 19, 17, 19, 21);
                 line(g, 17, 19, 21, 19);
             }
+            case "activity" -> {
+                poly(g, 2.5, 12, 7, 12, 9.5, 6, 13, 18, 15.5, 12, 21.5, 12);
+            }
             case "terminal" -> {
                 poly(g, 4, 17, 10, 11, 4, 5);
                 line(g, 12, 19, 20, 19);
@@ -244,6 +247,21 @@ public final class Icons {
                 p.lineTo(4, 18);
                 p.closePath();
                 g.draw(p);
+            }
+            case "file" -> {
+                Path2D p = new Path2D.Double();
+                p.moveTo(6, 2);
+                p.lineTo(14, 2);
+                p.lineTo(20, 8);
+                p.lineTo(20, 20);
+                p.curveTo(20, 21.1, 19.1, 22, 18, 22);
+                p.lineTo(6, 22);
+                p.curveTo(4.9, 22, 4, 21.1, 4, 20);
+                p.lineTo(4, 4);
+                p.curveTo(4, 2.9, 4.9, 2, 6, 2);
+                p.closePath();
+                g.draw(p);
+                poly(g, 14, 2, 14, 8, 20, 8);
             }
             case "folder" -> {
                 Path2D p = new Path2D.Double();

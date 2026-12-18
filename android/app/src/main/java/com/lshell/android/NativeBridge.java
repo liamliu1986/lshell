@@ -1,9 +1,15 @@
 package com.lshell.android;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
@@ -13,7 +19,11 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jcraft.jsch.ChannelSftp;
+import com.jcraft.jsch.SftpATTRS;
+import com.jcraft.jsch.SftpProgressMonitor;
 import com.lshell.ai.AiClientRegistry;
 import com.lshell.ai.AiService;
 import com.lshell.ai.AnthropicClient;
@@ -30,6 +40,7 @@ import com.lshell.dto.ConnectionDtos.ConnectionRequest;
 import com.lshell.dto.ProviderDtos.ProviderRequest;
 import com.lshell.dto.ProviderDtos.RouteDto;
 import com.lshell.dto.ProviderDtos.RoutingRequest;
+import com.lshell.dto.SshDtos.ExecResult;
 import com.lshell.model.AiProtocol;
 import com.lshell.model.AuthType;
 import com.lshell.model.HostKeyPolicy;
@@ -37,6 +48,7 @@ import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
 import com.lshell.service.ProviderService;
 import com.lshell.ssh.SshClientService;
+import com.lshell.monitor.SystemMetricsCollector;
 import com.lshell.ssh.SshTerminalSession;
 import com.lshell.ssh.TerminalSessionManager;
 import com.lshell.store.AppStore;
@@ -55,9 +67,13 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
+import java.util.Vector;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.LongConsumer;
 
 /**
  * JavaScript bridge exposed to the WebView UI. Every operation reuses the same
@@ -77,8 +93,18 @@ public class NativeBridge {
     private final ProviderService providers;
     private final AiService ai;
     private final TerminalSessionManager sessions;
+    private final SshClientService sshClient;
+    private final SystemMetricsCollector metricsCollector = new SystemMetricsCollector();
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private volatile String pendingInstallPath;
+    private volatile String pendingUploadSessionId;
+    private volatile String pendingUploadRemoteDir;
+    private volatile String pendingDownloadSessionId;
+    private volatile String pendingDownloadRemotePath;
+    private volatile String pendingDownloadName;
+
+    public static final int REQUEST_PICK_UPLOAD = 1001;
+    public static final int REQUEST_CREATE_DOWNLOAD = 1002;
 
     private final TerminalSessionManager.SessionListener sessionListener = new TerminalSessionManager.SessionListener() {
         @Override
@@ -113,7 +139,8 @@ public class NativeBridge {
                 new OpenAiCompatibleClient(mapper), new AnthropicClient(mapper)));
         this.providers = new ProviderService(store, cipher, clients);
         this.connections = new ConnectionService(store, cipher);
-        this.sessions = new TerminalSessionManager(connections, new SshClientService(properties), properties);
+        this.sshClient = new SshClientService(properties);
+        this.sessions = new TerminalSessionManager(connections, sshClient, properties);
         this.ai = new AiService(store, providers, clients, sessions);
     }
 
@@ -221,6 +248,22 @@ public class NativeBridge {
                 return ai.chat(chatRequest(payload));
             case "ai.complete":
                 return ai.complete(completeRequest(payload));
+            case "monitor.snapshot": {
+                String sessionId = text(payload, "sessionId");
+                SshTerminalSession session = sessions.require(sessionId);
+                ExecResult result = sshClient.exec(session.sshSession(), SystemMetricsCollector.COMMAND, 8);
+                return metricsCollector.snapshot(sessionId, result.output());
+            }
+            case "sftp.list":
+                return sftpList(payload);
+            case "sftp.preview":
+                return sftpPreview(payload);
+            case "sftp.pickUpload":
+                sftpPickUpload(payload);
+                return null;
+            case "sftp.pickDownload":
+                sftpPickDownload(payload);
+                return null;
             case "system.version": {
                 return currentVersion();
             }
@@ -689,7 +732,569 @@ public class NativeBridge {
         });
     }
 
+    // ---- SFTP file manager -----------------------------------------------------------------
+
+    private static final int PREVIEW_TEXT_LIMIT = 256 * 1024;
+    private static final long PREVIEW_IMAGE_LIMIT = 5L * 1024 * 1024;
+
+    private static final class RemoteFile {
+        String name;
+        boolean dir;
+        long size;
+        long mtimeMs;
+        String permissions;
+        boolean link;
+    }
+
+    private ChannelSftp openSftp(String sessionId) {
+        SshTerminalSession session = sessions.require(sessionId);
+        if (session.isTerminated() || !session.sshSession().isConnected()) {
+            throw ApiException.conflict("SSH_SESSION_CLOSED", "SSH 会话已断开，无法访问远程文件。");
+        }
+        ChannelSftp channel = null;
+        try {
+            channel = (ChannelSftp) session.sshSession().openChannel("sftp");
+            channel.connect(10_000);
+            return channel;
+        } catch (Exception ex) {
+            if (channel != null) {
+                try {
+                    channel.disconnect();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+            throw ApiException.badGateway("SFTP_CONNECT_FAILED", "无法连接 SFTP 服务：" + safeMessage(ex));
+        }
+    }
+
+    private static void closeSftp(ChannelSftp channel) {
+        if (channel != null) {
+            try {
+                channel.disconnect();
+            } catch (Exception ignored) {
+                // ignore
+            }
+        }
+    }
+
+    private static String normalizeRemote(String path) {
+        if (path == null || path.isBlank()) {
+            return "/";
+        }
+        String p = path.replace('\\', '/');
+        boolean absolute = p.startsWith("/");
+        java.util.ArrayDeque<String> stack = new java.util.ArrayDeque<>();
+        for (String part : p.split("/")) {
+            if (part.isEmpty() || ".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                if (!stack.isEmpty()) {
+                    stack.removeLast();
+                }
+                continue;
+            }
+            stack.addLast(part);
+        }
+        String joined = String.join("/", stack);
+        return absolute ? "/" + joined : (joined.isEmpty() ? "." : joined);
+    }
+
+    private static String resolveRemote(ChannelSftp channel, String requested, String home) throws Exception {
+        if (requested == null || requested.isBlank() || "~".equals(requested)) {
+            return normalizeRemote(channel.pwd());
+        }
+        if (requested.startsWith("~/")) {
+            return normalizeRemote(channel.pwd() + "/" + requested.substring(2));
+        }
+        if (requested.startsWith("/")) {
+            return normalizeRemote(requested);
+        }
+        return normalizeRemote(channel.pwd() + "/" + requested);
+    }
+
+    private ObjectNode sftpList(JsonNode payload) {
+        String sessionId = text(payload, "sessionId");
+        String requested = text(payload, "path");
+        ChannelSftp channel = openSftp(sessionId);
+        try {
+            String home = channel.pwd();
+            String resolved = resolveRemote(channel, requested, home);
+            SftpATTRS attrs = channel.stat(resolved);
+            if (!attrs.isDir()) {
+                throw ApiException.badRequest("SFTP_NOT_DIRECTORY", "不是目录：" + resolved);
+            }
+            Vector<ChannelSftp.LsEntry> raw = channel.ls(resolved);
+            List<RemoteFile> files = new ArrayList<>();
+            for (ChannelSftp.LsEntry item : raw) {
+                String name = item.getFilename();
+                if (".".equals(name) || "..".equals(name)) {
+                    continue;
+                }
+                SftpATTRS a = item.getAttrs();
+                RemoteFile f = new RemoteFile();
+                f.name = name;
+                f.link = a.isLink();
+                f.dir = a.isDir();
+                f.size = a.getSize();
+                f.mtimeMs = a.getMTime() * 1000L;
+                f.permissions = a.getPermissionsString();
+                if (f.link) {
+                    try {
+                        f.dir = channel.stat(resolved.equals("/") ? "/" + name : resolved + "/" + name).isDir();
+                    } catch (Exception ignored) {
+                        f.dir = false;
+                    }
+                }
+                files.add(f);
+            }
+            files.sort((a, b) -> {
+                if (a.dir != b.dir) {
+                    return a.dir ? -1 : 1;
+                }
+                return a.name.toLowerCase(java.util.Locale.ROOT).compareTo(b.name.toLowerCase(java.util.Locale.ROOT));
+            });
+            ObjectNode out = mapper.createObjectNode();
+            out.put("path", resolved);
+            out.put("home", normalizeRemote(home));
+            ArrayNode arr = out.putArray("entries");
+            for (RemoteFile f : files) {
+                ObjectNode n = arr.addObject();
+                n.put("name", f.name);
+                n.put("dir", f.dir);
+                n.put("size", f.size);
+                n.put("mtimeMs", f.mtimeMs);
+                n.put("permissions", f.permissions == null ? "" : f.permissions);
+                n.put("link", f.link);
+            }
+            return out;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw ApiException.badGateway("SFTP_LIST_FAILED", "读取远程目录失败：" + safeMessage(ex));
+        } finally {
+            closeSftp(channel);
+        }
+    }
+
+    private ObjectNode sftpPreview(JsonNode payload) {
+        String sessionId = text(payload, "sessionId");
+        String requested = text(payload, "path");
+        String name = text(payload, "name");
+        long declaredSize = payload.hasNonNull("size") ? payload.get("size").asLong(0) : 0;
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        boolean maybeImage = lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                || lower.endsWith(".gif") || lower.endsWith(".bmp") || lower.endsWith(".webp");
+        ChannelSftp channel = openSftp(sessionId);
+        try {
+            String resolved = resolveRemote(channel, requested, channel.pwd());
+            SftpATTRS attrs = channel.stat(resolved);
+            long size = attrs.getSize();
+            ObjectNode out = mapper.createObjectNode();
+            if (maybeImage && size > 0 && size <= PREVIEW_IMAGE_LIMIT) {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                try (InputStream in = channel.get(resolved)) {
+                    byte[] chunk = new byte[16 * 1024];
+                    long total = 0;
+                    int read;
+                    while ((read = in.read(chunk)) >= 0) {
+                        total += read;
+                        if (total > PREVIEW_IMAGE_LIMIT) {
+                            break;
+                        }
+                        buffer.write(chunk, 0, read);
+                    }
+                }
+                byte[] bytes = buffer.toByteArray();
+                out.put("kind", "image");
+                out.put("imageBase64", Base64.getEncoder().encodeToString(bytes));
+                out.put("size", bytes.length);
+                out.put("truncated", bytes.length < size);
+                return out;
+            }
+            byte[] buffer = new byte[PREVIEW_TEXT_LIMIT + 1];
+            int total = 0;
+            try (InputStream in = channel.get(resolved)) {
+                while (total < buffer.length) {
+                    int read = in.read(buffer, total, buffer.length - total);
+                    if (read < 0) {
+                        break;
+                    }
+                    total += read;
+                }
+            }
+            boolean truncated = total > PREVIEW_TEXT_LIMIT || size > PREVIEW_TEXT_LIMIT;
+            byte[] data = Arrays.copyOf(buffer, Math.min(total, PREVIEW_TEXT_LIMIT));
+            boolean binary = false;
+            for (byte b : data) {
+                if (b == 0) {
+                    binary = true;
+                    break;
+                }
+            }
+            String text = null;
+            if (!binary) {
+                text = new String(data, StandardCharsets.UTF_8);
+                int bad = 0;
+                int check = Math.min(text.length(), 4000);
+                for (int i = 0; i < check; i++) {
+                    if (text.charAt(i) == '\uFFFD') {
+                        bad++;
+                    }
+                }
+                if (bad > Math.max(3, check / 20)) {
+                    text = null;
+                }
+            }
+            if (text == null) {
+                out.put("kind", "binary");
+                out.put("size", size);
+                out.put("truncated", false);
+            } else {
+                out.put("kind", "text");
+                out.put("text", text);
+                out.put("size", size);
+                out.put("truncated", truncated);
+            }
+            return out;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw ApiException.badGateway("SFTP_PREVIEW_FAILED", "读取远程文件失败：" + safeMessage(ex));
+        } finally {
+            closeSftp(channel);
+        }
+    }
+
+    private void sftpPickUpload(JsonNode payload) {
+        final String sessionId = text(payload, "sessionId");
+        final String remoteDir = text(payload, "remoteDir");
+        pendingUploadSessionId = sessionId;
+        pendingUploadRemoteDir = remoteDir;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startSessionKeepAlive();
+                activity.startActivityForResult(intent, REQUEST_PICK_UPLOAD);
+            } catch (Exception ex) {
+                pendingUploadSessionId = null;
+                pendingUploadRemoteDir = null;
+                emitSftpEvent("upload", sftpEvent("upload", "error", "message", "无法打开文件选择器：" + safeMessage(ex)));
+            }
+        });
+    }
+
+    private void sftpPickDownload(JsonNode payload) {
+        final String sessionId = text(payload, "sessionId");
+        final String remotePath = text(payload, "remotePath");
+        final String rawName = text(payload, "name");
+        final String name = sanitizeFileName(rawName == null || rawName.isBlank() ? "download.bin" : rawName);
+        executor.execute(() -> downloadToDownloads(sessionId, remotePath, name));
+    }
+
+    private void startSessionKeepAlive() {
+        try {
+            Intent intent = new Intent(activity, SessionKeepAliveService.class);
+            activity.startForegroundService(intent);
+        } catch (Exception ex) {
+            Log.w("Lshell", "Unable to start session keep-alive service: " + ex);
+        }
+    }
+
+    private void stopSessionKeepAlive() {
+        try {
+            activity.stopService(new Intent(activity, SessionKeepAliveService.class));
+        } catch (Exception ignored) {
+            // best effort
+        }
+    }
+
+    /** Called from MainActivity.onActivityResult to finish SAF upload / download flows. */
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        stopSessionKeepAlive();
+        Log.i("LshellSftp", "onActivityResult req=" + requestCode + " result=" + resultCode
+                + " flags=" + (data == null ? "null" : Integer.toHexString(data.getFlags()))
+                + " data=" + (data == null ? "null" : data.getData()));
+        if (requestCode == REQUEST_PICK_UPLOAD) {
+            final String sessionId = pendingUploadSessionId;
+            final String remoteDir = pendingUploadRemoteDir;
+            pendingUploadSessionId = null;
+            pendingUploadRemoteDir = null;
+            if (resultCode != Activity.RESULT_OK || data == null || sessionId == null || remoteDir == null) {
+                emitSftpEvent("upload", sftpEvent("upload", "cancel", "message", ""));
+                return;
+            }
+            final List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri uri = clip.getItemAt(i).getUri();
+                    if (uri != null) {
+                        uris.add(uri);
+                    }
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) {
+                emitSftpEvent("upload", sftpEvent("upload", "cancel", "message", ""));
+                return;
+            }
+            executor.execute(() -> uploadFromUris(sessionId, remoteDir, uris));
+        }
+    }
+
+    private String uploadDisplayName(Uri uri) {
+        try (Cursor cursor = activity.getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isBlank()) {
+                    return sanitizeFileName(name);
+                }
+            }
+        } catch (Exception ignored) {
+            // fall back to path segment
+        }
+        String last = uri.getLastPathSegment();
+        return sanitizeFileName(last == null ? "upload.bin" : last);
+    }
+
+    private static String sanitizeFileName(String name) {
+        String cleaned = name.replace('\\', '_').replace('/', '_').replace("\u0000", "").trim();
+        if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+            return "upload.bin";
+        }
+        return cleaned;
+    }
+
+    private void uploadFromUris(String sessionId, String remoteDir, List<Uri> uris) {
+        ChannelSftp channel = null;
+        String currentName = "";
+        try {
+            channel = openSftp(sessionId);
+            for (Uri uri : uris) {
+                currentName = uploadDisplayName(uri);
+                final String label = currentName;
+                String remotePath = "/".equals(remoteDir) ? "/" + label : remoteDir + "/" + label;
+                SftpProgressMonitor monitor = new SftpProgressMonitor() {
+                    private long total = 1;
+                    private long sent;
+                    private int lastPercent = -1;
+
+                    @Override
+                    public void init(int op, String src, String dest, long max) {
+                        total = Math.max(1, max);
+                    }
+
+                    @Override
+                    public boolean count(long count) {
+                        sent += count;
+                        int percent = (int) Math.min(100, sent * 100 / total);
+                        if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 5)) {
+                            lastPercent = percent;
+                            ObjectNode n = sftpEvent("upload", "progress", "name", label);
+                            n.put("percent", percent);
+                            emitSftpEvent("upload", n);
+                        }
+                        return true;
+                    }
+
+                    @Override
+                    public void end() {
+                    }
+                };
+                try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new IOException("无法读取所选文件");
+                    }
+                    channel.put(in, remotePath, monitor, ChannelSftp.OVERWRITE);
+                }
+            }
+            ObjectNode done = sftpEvent("upload", "done", "remoteDir", remoteDir);
+            done.put("count", uris.size());
+            emitSftpEvent("upload", done);
+        } catch (Throwable ex) {
+            ObjectNode err = sftpEvent("upload", "error", "message",
+                    (currentName.isEmpty() ? "" : currentName + "：") + safeMessage(ex));
+            err.put("remoteDir", remoteDir);
+            emitSftpEvent("upload", err);
+        } finally {
+            closeSftp(channel);
+        }
+    }
+
+    private static String mimeTypeForName(String name) {
+        String lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".txt") || lower.endsWith(".log") || lower.endsWith(".md") || lower.endsWith(".json")
+                || lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".sh") || lower.endsWith(".conf")) {
+            return "text/plain";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".pdf")) {
+            return "application/pdf";
+        }
+        if (lower.endsWith(".zip")) {
+            return "application/zip";
+        }
+        return "application/octet-stream";
+    }
+
+    private static File uniqueLegacyFile(File dir, String name) {
+        File candidate = new File(dir, name);
+        if (!candidate.exists()) {
+            return candidate;
+        }
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; i < 1000; i++) {
+            candidate = new File(dir, base + " (" + i + ")" + ext);
+            if (!candidate.exists()) {
+                return candidate;
+            }
+        }
+        return new File(dir, base + "-" + System.currentTimeMillis() + ext);
+    }
+
+    /** Downloads a remote file straight into the public Downloads/Lshell folder and reports progress via events. */
+    private void downloadToDownloads(String sessionId, String remotePath, String name) {
+        ChannelSftp channel = null;
+        Uri mediaUri = null;
+        boolean success = false;
+        try {
+            channel = openSftp(sessionId);
+            String resolved = resolveRemote(channel, remotePath, channel.pwd());
+            long size = 0;
+            try {
+                size = channel.stat(resolved).getSize();
+            } catch (Exception ignored) {
+                // unknown size
+            }
+            long total = Math.max(1, size);
+            long transferred = 0;
+            int lastPercent = -1;
+            String location;
+            try (InputStream in = channel.get(resolved)) {
+                OutputStream out;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeForName(name));
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Lshell");
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    mediaUri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (mediaUri == null) {
+                        throw new IOException("无法在“下载”目录创建文件");
+                    }
+                    out = activity.getContentResolver().openOutputStream(mediaUri, "w");
+                    if (out == null) {
+                        throw new IOException("无法写入“下载”目录");
+                    }
+                    location = "下载/Lshell/" + name;
+                } else {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Lshell");
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        throw new IOException("无法创建“下载/Lshell”目录");
+                    }
+                    File target = uniqueLegacyFile(dir, name);
+                    out = new FileOutputStream(target);
+                    location = "下载/Lshell/" + target.getName();
+                }
+                try (OutputStream stream = out) {
+                    byte[] buffer = new byte[32 * 1024];
+                    int read;
+                    while ((read = in.read(buffer)) >= 0) {
+                        stream.write(buffer, 0, read);
+                        transferred += read;
+                        int percent = (int) Math.min(100, transferred * 100 / total);
+                        if (percent != lastPercent && (percent == 100 || percent - lastPercent >= 5)) {
+                            lastPercent = percent;
+                            ObjectNode n = sftpEvent("download", "progress", "name", name);
+                            n.put("percent", percent);
+                            emitSftpEvent("download", n);
+                        }
+                    }
+                }
+            }
+            if (mediaUri != null) {
+                ContentValues doneValues = new ContentValues();
+                doneValues.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                activity.getContentResolver().update(mediaUri, doneValues, null, null);
+            }
+            success = true;
+            ObjectNode done = sftpEvent("download", "done", "name", name);
+            done.put("bytes", transferred);
+            done.put("location", location);
+            emitSftpEvent("download", done);
+        } catch (Throwable ex) {
+            Log.w("LshellSftp", "download failed: " + ex, ex);
+            emitSftpEvent("download", sftpEvent("download", "error", "message", safeMessage(ex)));
+        } finally {
+            closeSftp(channel);
+            if (!success && mediaUri != null) {
+                try {
+                    activity.getContentResolver().delete(mediaUri, null, null);
+                } catch (Exception ignored) {
+                    // ignore cleanup failure
+                }
+            }
+        }
+    }
+
+    private ObjectNode sftpEvent(String action, String status, String key, String value) {
+        ObjectNode node = sftpEvent(action, status, key, value, null);
+        return node;
+    }
+
+    private ObjectNode sftpEvent(String action, String status, String key, String value, String extraKey) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("action", action);
+        node.put("status", status);
+        if (key != null) {
+            if ("percent".equals(key)) {
+                node.put(key, 0);
+            } else {
+                node.put(key, value == null ? "" : value);
+            }
+        }
+        if (extraKey != null) {
+            node.put(extraKey, value == null ? "" : value);
+        }
+        return node;
+    }
+
+    private void emitSftpEvent(String action, ObjectNode node) {
+        try {
+            String actionJson = mapper.writeValueAsString(action);
+            String nodeJson = mapper.writeValueAsString(node.toString());
+            runJs("window.__sftpEvent && window.__sftpEvent(" + actionJson + "," + nodeJson + ")");
+        } catch (Exception ignored) {
+            // best effort
+        }
+    }
+
+    private static String safeMessage(Throwable ex) {
+        Throwable current = ex;
+        while (current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        String message = current.getMessage();
+        return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
+    }
+
     public void shutdown() {
+        stopSessionKeepAlive();
         executor.shutdownNow();
         try {
             sessions.shutdownAll();

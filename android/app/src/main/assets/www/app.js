@@ -82,7 +82,26 @@ const state = {
     ghost: '',
     ghostSeq: 0,
     ghostTimer: null,
-    settingsTab: 'providers'
+    settingsTab: 'providers',
+    view: 'terminal'
+};
+
+const dash = {
+    sessionId: null,
+    timer: null,
+    busy: false,
+    hasData: false
+};
+
+const files = {
+    sessionId: null,
+    path: null,
+    home: null,
+    entries: [],
+    seq: 0,
+    loading: false,
+    uploading: false,
+    downloadLabel: ''
 };
 
 const ai = {
@@ -155,6 +174,7 @@ function confirmDialog(title, message, okText, danger) {
 window.__handleBack = function () {
     if ($('#modal-root').innerHTML.trim()) { closeModal(); return true; }
     if (openPanelId) { closePanels(); return true; }
+    if (state.view && state.view !== 'terminal') { setSessionView('terminal'); return true; }
     return false;
 };
 
@@ -191,12 +211,14 @@ function getTerminalExcerpt() {
 }
 
 function showWelcome() {
+    hideSessionTools();
     $('#welcome').classList.remove('hidden');
     $('#conn-status').classList.add('hidden');
     $('#terminal-host').classList.add('hidden');
 }
 
 function showConnecting(conn) {
+    hideSessionTools();
     $('#welcome').classList.add('hidden');
     $('#terminal-host').classList.add('hidden');
     const box = $('#conn-status');
@@ -208,6 +230,7 @@ function showConnecting(conn) {
 }
 
 function showConnError(conn, message) {
+    hideSessionTools();
     $('#welcome').classList.add('hidden');
     $('#terminal-host').classList.add('hidden');
     const box = $('#conn-status');
@@ -277,6 +300,8 @@ function attachTerminal(info, conn) {
         handleSessionClosed(info.id);
         return;
     }
+    $('#session-tools').classList.remove('hidden');
+    setSessionView('terminal');
     resizeTerminal();
     updateConnectionHeader();
     updateComposerState();
@@ -292,7 +317,7 @@ function attachTerminal(info, conn) {
 }
 
 function resizeTerminal() {
-    if (!state.active || !state.active.fit) return;
+    if (!state.active || !state.active.fit || state.view !== 'terminal') return;
     try {
         state.active.fit.fit();
     } catch (e) { /* ignore */ }
@@ -338,6 +363,7 @@ function handleSessionClosed(sessionId) {
     const conn = state.active.connection;
     state.active = null;
     disposeTerminal();
+    hideSessionTools();
     updateConnectionHeader();
     updateComposerState();
     updateAiInputState();
@@ -1813,6 +1839,487 @@ window.__updateError = function (message) {
 };
 
 /* ============================================================================================
+ * Session tools: resource dashboard + SFTP file manager
+ * ========================================================================================== */
+function fmtBytes(bytes) {
+    let n = Number(bytes);
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n < 1024) return Math.round(n) + ' B';
+    const kb = n / 1024;
+    if (kb < 1024) return kb.toFixed(1) + ' KB';
+    const mb = kb / 1024;
+    if (mb < 1024) return mb.toFixed(1) + ' MB';
+    const gb = mb / 1024;
+    if (gb < 1024) return gb.toFixed(2) + ' GB';
+    return (gb / 1024).toFixed(2) + ' TB';
+}
+
+function fmtKb(kb) {
+    return fmtBytes((Number(kb) || 0) * 1024);
+}
+
+function pad2(n) {
+    return n < 10 ? '0' + n : '' + n;
+}
+
+function fmtDateTime(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+
+function hideSessionTools() {
+    stopDash();
+    files.sessionId = null;
+    files.path = null;
+    files.home = null;
+    files.entries = [];
+    files.seq++;
+    files.loading = false;
+    files.uploading = false;
+    files.downloadLabel = '';
+    const tools = $('#session-tools');
+    if (tools) tools.classList.add('hidden');
+    if ($('#dashboard-view')) setSessionView('terminal');
+}
+
+function setSessionView(view) {
+    if (view !== 'terminal' && view !== 'dashboard' && view !== 'files') view = 'terminal';
+    if (view !== 'terminal' && !liveSessionId()) view = 'terminal';
+    state.view = view;
+    const terminalWrap = $('#terminal-wrap');
+    const dashView = $('#dashboard-view');
+    const filesView = $('#files-view');
+    if (terminalWrap) terminalWrap.classList.toggle('hidden', view !== 'terminal');
+    if (dashView) dashView.classList.toggle('hidden', view !== 'dashboard');
+    if (filesView) filesView.classList.toggle('hidden', view !== 'files');
+    const composer = $('#composer');
+    if (composer) composer.classList.toggle('hidden', view !== 'terminal');
+    $$('#session-tools .tool-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    if (view === 'terminal') {
+        stopDash();
+        setTimeout(resizeTerminal, 60);
+    } else if (view === 'dashboard') {
+        startDash();
+    } else {
+        stopDash();
+        enterFiles();
+    }
+}
+
+/* ---- Dashboard ---- */
+
+function resetDashDisplay() {
+    $('#dash-cpu').textContent = '--';
+    $('#dash-cpu-bar').style.width = '0%';
+    $('#dash-cpu-sub').textContent = '负载 --';
+    $('#dash-mem').textContent = '--';
+    $('#dash-mem-bar').style.width = '0%';
+    $('#dash-mem-sub').textContent = '已用 -- / 总计 --';
+    $('#dash-swap-sub').textContent = 'Swap --';
+    $('#dash-net-rx').textContent = '↓ --';
+    $('#dash-net-tx').textContent = '↑ --';
+    $('#dash-net-sub').textContent = '累计接收 -- · 发送 --';
+    $('#dash-disk').textContent = '--';
+    $('#dash-disk-bar').style.width = '0%';
+    $('#dash-disk-sub').textContent = '根目录 / 已用 -- / 总计 --';
+    $('#dash-mounts-title').textContent = '磁盘挂载点';
+    $('#dash-mounts').innerHTML = '<div class="dash-sub faint">正在采集…</div>';
+}
+
+function dashMeta(text, isError) {
+    const el = $('#dash-meta');
+    el.textContent = text;
+    el.style.color = isError ? 'var(--red)' : '';
+}
+
+function startDash() {
+    const sid = liveSessionId();
+    if (!sid) return;
+    if (dash.sessionId !== sid) {
+        stopDash();
+        dash.sessionId = sid;
+        dash.hasData = false;
+        resetDashDisplay();
+    }
+    if (!dash.timer) {
+        dash.timer = setInterval(() => { dashPoll(); }, 2000);
+    }
+    dashPoll();
+}
+
+function stopDash() {
+    if (dash.timer) {
+        clearInterval(dash.timer);
+        dash.timer = null;
+    }
+    dash.busy = false;
+    dash.hasData = false;
+    dash.sessionId = null;
+}
+
+async function dashPoll() {
+    const sid = liveSessionId();
+    if (!sid || state.view !== 'dashboard' || dash.busy) return;
+    if (dash.sessionId !== sid) {
+        startDash();
+        return;
+    }
+    dash.busy = true;
+    if (!dash.hasData) dashMeta('正在采集…', false);
+    try {
+        const m = await call('monitor.snapshot', { sessionId: sid });
+        if (sid !== liveSessionId() || state.view !== 'dashboard') return;
+        dash.hasData = true;
+        renderDashboard(m);
+        const now = new Date();
+        dashMeta('每 2 秒自动刷新 · 最近更新 ' + pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds()), false);
+    } catch (err) {
+        if (sid === liveSessionId() && state.view === 'dashboard') {
+            dashMeta('采集失败：' + (err.message || err), true);
+        }
+    } finally {
+        dash.busy = false;
+    }
+}
+
+function renderDashboard(m) {
+    if (!m) return;
+    const cpu = Number(m.cpuPercent) || 0;
+    $('#dash-cpu').textContent = cpu.toFixed(1) + '%';
+    $('#dash-cpu-bar').style.width = Math.max(0, Math.min(100, cpu)) + '%';
+    $('#dash-cpu-sub').textContent = '负载（1/5/15 分钟）：' + Number(m.load1 || 0).toFixed(2) + ' / '
+        + Number(m.load5 || 0).toFixed(2) + ' / ' + Number(m.load15 || 0).toFixed(2);
+
+    const mem = Number(m.memPercent) || 0;
+    $('#dash-mem').textContent = mem.toFixed(1) + '%';
+    $('#dash-mem-bar').style.width = Math.max(0, Math.min(100, mem)) + '%';
+    $('#dash-mem-sub').textContent = '已用 ' + fmtKb(m.memUsedKb) + ' / 总计 ' + fmtKb(m.memTotalKb)
+        + ' · 可用 ' + fmtKb(m.memAvailableKb);
+    if (Number(m.swapTotalKb) > 0) {
+        $('#dash-swap-sub').textContent = 'Swap 已用 ' + fmtKb(m.swapUsedKb) + ' / ' + fmtKb(m.swapTotalKb)
+            + '（' + (Number(m.swapPercent) || 0).toFixed(1) + '%）';
+    } else {
+        $('#dash-swap-sub').textContent = 'Swap：未启用';
+    }
+
+    $('#dash-net-rx').textContent = '↓ ' + fmtBytes(m.netRxBytesPerSec) + '/s';
+    $('#dash-net-tx').textContent = '↑ ' + fmtBytes(m.netTxBytesPerSec) + '/s';
+    $('#dash-net-sub').textContent = '累计接收 ' + fmtBytes(m.netRxTotalBytes) + ' · 发送 ' + fmtBytes(m.netTxTotalBytes);
+
+    const disk = Number(m.diskPercent) || 0;
+    $('#dash-disk').textContent = disk.toFixed(1) + '%';
+    $('#dash-disk-bar').style.width = Math.max(0, Math.min(100, disk)) + '%';
+    $('#dash-disk-sub').textContent = '已用 ' + fmtKb(m.diskUsedKb) + ' / 总计 ' + fmtKb(m.diskTotalKb)
+        + ' · 可用 ' + fmtKb(m.diskAvailableKb);
+
+    const mounts = Array.isArray(m.diskMounts) ? m.diskMounts : [];
+    $('#dash-mounts-title').textContent = '磁盘挂载点' + (mounts.length ? '（' + mounts.length + '）' : '');
+    const box = $('#dash-mounts');
+    if (!mounts.length) {
+        box.innerHTML = '<div class="dash-sub faint">未读取到磁盘挂载信息</div>';
+        return;
+    }
+    box.innerHTML = mounts.map(mt => {
+        const pct = Math.max(0, Math.min(100, Number(mt.percent) || 0));
+        const color = pct >= 90 ? 'var(--red)' : (pct >= 75 ? 'var(--amber)' : 'var(--green)');
+        return '<div class="mount-row">' +
+            '<div class="mount-top"><span class="mount-name">' + esc(mt.mount) + '</span>' +
+            '<span class="mount-value">' + pct + '% · 已用 ' + esc(fmtKb(mt.usedKb)) + ' / ' + esc(fmtKb(mt.totalKb)) + '</span></div>' +
+            '<div class="meter" style="margin:0"><div class="meter-fill" style="width:' + pct + '%;background:' + color + '"></div></div>' +
+            '<div class="mount-fs">' + esc(mt.filesystem || '') + '</div>' +
+            '</div>';
+    }).join('');
+}
+
+/* ---- SFTP files ---- */
+
+function joinRemote(dir, name) {
+    if (!dir || dir === '/') return '/' + name;
+    return dir.replace(/\/+$/, '') + '/' + name;
+}
+
+function parentRemote(path) {
+    if (!path || path === '/') return '/';
+    const p = path.replace(/\/+$/, '');
+    const idx = p.lastIndexOf('/');
+    return idx <= 0 ? '/' : p.substring(0, idx);
+}
+
+function filesStatus(text, cls) {
+    const el = $('#files-status');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'files-status' + (cls ? ' ' + cls : '');
+}
+
+function showFileProgress(percent) {
+    const wrap = $('#file-progress');
+    if (!wrap) return;
+    wrap.classList.remove('hidden');
+    $('#file-progress-bar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+}
+
+function hideFileProgress() {
+    const wrap = $('#file-progress');
+    if (!wrap) return;
+    wrap.classList.add('hidden');
+    $('#file-progress-bar').style.width = '0%';
+}
+
+function updateFileButtons() {
+    const live = !!liveSessionId() && files.sessionId === liveSessionId();
+    const idle = live && !files.loading && !files.uploading;
+    const up = $('#files-up');
+    const upload = $('#files-upload');
+    const go = $('#files-go');
+    const input = $('#files-path');
+    if (!up) return;
+    up.disabled = !idle || !files.path || files.path === '/';
+    upload.disabled = !idle || !files.path;
+    go.disabled = !idle;
+    input.disabled = !live;
+}
+
+function resetFiles(sid) {
+    files.sessionId = sid;
+    files.path = null;
+    files.home = null;
+    files.entries = [];
+    files.seq++;
+    files.loading = false;
+    files.uploading = false;
+    files.downloadLabel = '';
+    const input = $('#files-path');
+    if (input) input.value = '';
+    const list = $('#files-list');
+    if (list) list.innerHTML = '';
+    hideFileProgress();
+    filesStatus('正在读取目录…', 'busy');
+    updateFileButtons();
+}
+
+function enterFiles() {
+    const sid = liveSessionId();
+    if (!sid) return;
+    if (files.sessionId !== sid) {
+        resetFiles(sid);
+        loadFiles(null);
+    } else if (!files.path && !files.loading && !files.uploading) {
+        loadFiles(null);
+    } else {
+        updateFileButtons();
+    }
+}
+
+async function loadFiles(path) {
+    const sid = liveSessionId();
+    if (!sid) return;
+    const seq = ++files.seq;
+    files.loading = true;
+    updateFileButtons();
+    filesStatus(path ? '正在读取 ' + path + '…' : '正在读取目录…', 'busy');
+    try {
+        const res = await call('sftp.list', { sessionId: sid, path: path || '' });
+        if (seq !== files.seq || sid !== liveSessionId()) return;
+        files.path = res.path;
+        files.home = res.home;
+        files.entries = Array.isArray(res.entries) ? res.entries : [];
+        $('#files-path').value = res.path || '';
+        const dirs = files.entries.filter(e => e.dir).length;
+        const count = files.entries.length;
+        filesStatus('共 ' + count + ' 项（' + dirs + ' 个目录，' + (count - dirs) + ' 个文件）· ' + files.path, '');
+        renderFiles();
+    } catch (err) {
+        if (seq === files.seq && sid === liveSessionId()) {
+            filesStatus('读取目录失败：' + (err.message || err), 'error');
+            if (!files.path) {
+                $('#files-list').innerHTML = '<div class="files-empty">无法读取远程目录</div>';
+            }
+        }
+    } finally {
+        if (seq === files.seq) {
+            files.loading = false;
+            updateFileButtons();
+        }
+    }
+}
+
+function fileIconSvg(e) {
+    if (e.dir) {
+        return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    }
+    if (e.link) {
+        return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+}
+
+function renderFiles() {
+    const list = $('#files-list');
+    if (!files.entries.length) {
+        list.innerHTML = '<div class="files-empty">这个目录是空的</div>';
+        return;
+    }
+    list.innerHTML = files.entries.map((e, i) => {
+        const ico = fileIconSvg(e);
+        const meta = e.dir
+            ? (e.link ? '符号链接目录' : '目录')
+            : (fmtBytes(e.size) + ' · ' + fmtDateTime(e.mtimeMs) + (e.permissions ? ' · ' + e.permissions : ''));
+        return '<button type="button" class="file-row" data-file-idx="' + i + '">' +
+            '<span class="file-ico' + (e.dir ? ' dir' : '') + '">' + ico + '</span>' +
+            '<span class="file-main"><span class="file-name">' + esc(e.name) + '</span>' +
+            '<span class="file-meta" style="display:block">' + esc(meta) + '</span></span>' +
+            '<span class="file-arrow">' + (e.dir ? '›' : '查看') + '</span>' +
+            '</button>';
+    }).join('');
+}
+
+function imageMimeForName(name) {
+    const lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/png';
+}
+
+async function previewFile(entry) {
+    const sid = liveSessionId();
+    if (!sid) return;
+    const path = joinRemote(files.path || '/', entry.name);
+    filesStatus('正在读取 ' + entry.name + '…', 'busy');
+    try {
+        const data = await call('sftp.preview', { sessionId: sid, path, name: entry.name, size: entry.size });
+        if (sid !== liveSessionId()) return;
+        if (files.downloadLabel) filesStatus(files.downloadLabel, 'busy');
+        else filesStatus(files.path ? '共 ' + files.entries.length + ' 项 · ' + files.path : '', '');
+        openPreviewModal(entry, path, data);
+    } catch (err) {
+        filesStatus('预览失败：' + (err.message || err), 'error');
+    }
+}
+
+function openPreviewModal(entry, path, data) {
+    const root = $('#modal-root');
+    let bodyHtml;
+    if (data.kind === 'image') {
+        const mime = imageMimeForName(entry.name);
+        bodyHtml = '<img class="preview-image" alt="' + esc(entry.name) + '" src="data:' + mime + ';base64,' + (data.imageBase64 || '') + '">';
+    } else if (data.kind === 'text') {
+        bodyHtml = '<pre class="preview-text">' + esc(data.text || '') + '</pre>';
+    } else {
+        bodyHtml = '<div class="preview-binary">这是二进制文件，无法以文本预览。<br>可点击“下载到本机”保存后用其他应用打开。</div>';
+    }
+    const meta = fmtBytes(data.size) + (data.truncated ? ' · 仅预览部分内容' : '');
+    root.innerHTML = '<div class="modal-backdrop"><div class="modal preview-modal">' +
+        '<div class="modal-head"><div><div class="modal-title">' + esc(entry.name) + '</div>' +
+        '<div class="preview-meta">' + esc(meta) + '</div></div>' +
+        '<button class="icon-btn" id="pv-close-x" aria-label="关闭">✕</button></div>' +
+        '<div class="preview-body">' + bodyHtml + '</div>' +
+        '<div class="modal-foot"><button class="btn" id="pv-close">关闭</button>' +
+        '<button class="btn primary" id="pv-download">下载到本机</button></div>' +
+        '</div></div>';
+    const backdrop = root.querySelector('.modal-backdrop');
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
+    $('#pv-close').addEventListener('click', closeModal);
+    $('#pv-close-x').addEventListener('click', closeModal);
+    $('#pv-download').addEventListener('click', () => {
+        closeModal();
+        pickDownload(entry, path);
+    });
+}
+
+async function pickDownload(entry, path) {
+    const sid = liveSessionId();
+    if (!sid) return;
+    files.downloadLabel = '准备下载 ' + entry.name + '…';
+    if (state.view === 'files') filesStatus(files.downloadLabel, 'busy');
+    try {
+        await call('sftp.pickDownload', { sessionId: sid, remotePath: path, name: entry.name });
+    } catch (err) {
+        files.downloadLabel = '';
+        toast('无法下载：' + (err.message || err), 'error');
+        if (state.view === 'files') filesStatus('无法下载：' + (err.message || err), 'error');
+    }
+}
+
+async function pickUpload() {
+    const sid = liveSessionId();
+    if (!sid || !files.path || files.loading || files.uploading) return;
+    files.uploading = true;
+    updateFileButtons();
+    filesStatus('请选择要上传的文件…', 'busy');
+    try {
+        await call('sftp.pickUpload', { sessionId: sid, remoteDir: files.path });
+    } catch (err) {
+        files.uploading = false;
+        hideFileProgress();
+        updateFileButtons();
+        filesStatus('无法选择文件：' + (err.message || err), 'error');
+    }
+}
+
+function handleUploadEvent(ev) {
+    if (!ev) return;
+    if (ev.status === 'progress') {
+        files.uploading = true;
+        const pct = Math.max(0, Math.min(100, Number(ev.percent) || 0));
+        showFileProgress(pct);
+        filesStatus('正在上传 ' + (ev.name || '') + '… ' + pct + '%', 'busy');
+        updateFileButtons();
+    } else if (ev.status === 'done') {
+        files.uploading = false;
+        hideFileProgress();
+        updateFileButtons();
+        toast('已上传 ' + (ev.count || 1) + ' 个文件到 ' + (ev.remoteDir || files.path), 'success');
+        if (state.view === 'files' && ev.remoteDir === files.path) {
+            loadFiles(files.path);
+        }
+    } else if (ev.status === 'error') {
+        files.uploading = false;
+        hideFileProgress();
+        updateFileButtons();
+        toast('上传失败：' + (ev.message || '未知错误'), 'error');
+        if (state.view === 'files') filesStatus('上传失败：' + (ev.message || '未知错误'), 'error');
+    } else if (ev.status === 'cancel') {
+        files.uploading = false;
+        hideFileProgress();
+        updateFileButtons();
+        if (state.view === 'files') filesStatus(files.path ? '已取消上传 · ' + files.path : '', '');
+    }
+}
+
+function handleDownloadEvent(ev) {
+    if (!ev) return;
+    if (ev.status === 'progress') {
+        const pct = Math.max(0, Math.min(100, Number(ev.percent) || 0));
+        files.downloadLabel = '正在下载 ' + (ev.name || '') + '… ' + pct + '%';
+        if (state.view === 'files') filesStatus(files.downloadLabel, 'busy');
+    } else if (ev.status === 'done') {
+        files.downloadLabel = '';
+        const loc = ev.location ? ' · 已保存到 ' + ev.location : '';
+        toast('已下载 ' + (ev.name || '') + '（' + fmtBytes(ev.bytes) + '）' + loc, 'success');
+        if (state.view === 'files') filesStatus('已下载 ' + (ev.name || '') + ' · ' + fmtBytes(ev.bytes) + loc, '');
+    } else if (ev.status === 'error') {
+        files.downloadLabel = '';
+        toast('下载失败：' + (ev.message || '未知错误'), 'error');
+        if (state.view === 'files') filesStatus('下载失败：' + (ev.message || '未知错误'), 'error');
+    } else if (ev.status === 'cancel') {
+        files.downloadLabel = '';
+        if (state.view === 'files') filesStatus(files.path ? '已取消下载 · ' + files.path : '', '');
+    }
+}
+
+window.__sftpEvent = function (action, json) {
+    let ev;
+    try { ev = JSON.parse(json); } catch (e) { return; }
+    if (action === 'upload') handleUploadEvent(ev);
+    else if (action === 'download') handleDownloadEvent(ev);
+};
+
+/* ============================================================================================
  * Event binding & boot
  * ========================================================================================== */
 function bindEvents() {
@@ -1887,6 +2394,27 @@ function bindEvents() {
         state.settingsTab = tab.dataset.tab;
         renderSettings();
     }));
+
+    // Session tools: terminal / dashboard / files
+    $$('#session-tools .tool-tab').forEach(tab => tab.addEventListener('click', () => setSessionView(tab.dataset.view)));
+    $('#dash-refresh').addEventListener('click', () => dashPoll());
+    $('#files-up').addEventListener('click', () => { if (files.path) loadFiles(parentRemote(files.path)); });
+    $('#files-go').addEventListener('click', () => { if (!files.loading && !files.uploading) loadFiles($('#files-path').value.trim()); });
+    $('#files-path').addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!files.loading && !files.uploading) loadFiles($('#files-path').value.trim());
+        }
+    });
+    $('#files-upload').addEventListener('click', pickUpload);
+    $('#files-list').addEventListener('click', e => {
+        const row = e.target.closest('[data-file-idx]');
+        if (!row || files.loading || files.uploading) return;
+        const entry = files.entries[parseInt(row.dataset.fileIdx, 10)];
+        if (!entry) return;
+        if (entry.dir) loadFiles(joinRemote(files.path || '/', entry.name));
+        else previewFile(entry);
+    });
 
     // Resize terminal with viewport changes (rotation, soft keyboard, panels).
     const ro = new ResizeObserver(() => { resizeTerminal(); });

@@ -316,6 +316,15 @@ public class TerminalWorkspace extends JPanel {
         return tab == null ? null : tab.sessionId();
     }
 
+    /** Returns the live SSH shell of the active tab, or {@code null} when none is connected. */
+    public SshTerminalSession activeSession() {
+        TerminalTab tab = activeTab();
+        if (tab == null || tab.pane == null || tab.state != TabState.CONNECTED) {
+            return null;
+        }
+        return tab.sessionId() == null ? null : tab.pane.session();
+    }
+
     public ConnectionDto activeConnection() {
         TerminalTab tab = activeTab();
         return tab == null ? null : tab.connection;

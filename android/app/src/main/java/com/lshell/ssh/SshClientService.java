@@ -1,5 +1,6 @@
 package com.lshell.ssh;
 
+import com.jcraft.jsch.ChannelExec;
 import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchChangedHostKeyException;
@@ -10,13 +11,16 @@ import com.jcraft.jsch.UIKeyboardInteractive;
 import com.jcraft.jsch.UserInfo;
 import com.lshell.common.ApiException;
 import com.lshell.config.AppProperties;
+import com.lshell.dto.SshDtos.ExecResult;
 import com.lshell.model.AuthType;
 import com.lshell.service.ConnectionService.ConnectionRuntime;
 
+import java.io.ByteArrayOutputStream;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -93,6 +97,64 @@ public class SshClientService {
                 throw api;
             }
             throw mapConnectError(conn, ex, knownHostsFile);
+        }
+    }
+
+    /** Runs a short read-only command over a separate exec channel (used by the resource dashboard). */
+    public ExecResult exec(Session session, String command, int timeoutSeconds) {
+        if (session == null || !session.isConnected()) {
+            throw ApiException.conflict("SSH_SESSION_CLOSED", "SSH 会话已断开，无法执行命令。");
+        }
+        long startNanos = System.nanoTime();
+        ChannelExec channel = null;
+        try {
+            channel = (ChannelExec) session.openChannel("exec");
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            channel.setCommand(command);
+            channel.setInputStream(null);
+            channel.setOutputStream(stdout);
+            channel.setErrStream(stderr);
+            channel.connect(Math.min(properties.getConnectTimeoutMs(), 15_000));
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(Math.max(1, timeoutSeconds));
+            boolean timedOut = false;
+            while (!channel.isClosed()) {
+                if (System.nanoTime() >= deadline) {
+                    timedOut = true;
+                    channel.disconnect();
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            int exitCode = timedOut ? -1 : channel.getExitStatus();
+            String out = new String(stdout.toByteArray(), StandardCharsets.UTF_8);
+            String err = new String(stderr.toByteArray(), StandardCharsets.UTF_8);
+            String combined = out.isEmpty() ? err : (err.isEmpty() ? out : out + (out.endsWith("\n") ? "" : "\n") + err);
+            int maxChars = properties.getExecMaxOutputChars();
+            boolean truncated = false;
+            if (combined.length() > maxChars) {
+                truncated = true;
+                combined = combined.substring(0, maxChars) + "\n…[输出过长，已截断]";
+            }
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+            return new ExecResult(exitCode, combined.replace("\r\n", "\n").replace('\r', '\n').stripTrailing(),
+                    timedOut, truncated, elapsedMs);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ApiException.badGateway("SSH_EXEC_INTERRUPTED", "命令执行被中断。");
+        } catch (JSchException ex) {
+            if (!session.isConnected()) {
+                throw ApiException.conflict("SSH_SESSION_CLOSED", "SSH 会话已断开，无法执行命令。", ex);
+            }
+            throw ApiException.badGateway("SSH_EXEC_FAILED", "无法在远程服务器上执行命令：" + safeMessage(ex));
+        } finally {
+            if (channel != null) {
+                try {
+                    channel.disconnect();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
         }
     }
 

@@ -14,6 +14,8 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 - **从 FinalShell 导入**：桌面端点击侧边栏导入按钮 → “从 FinalShell 导入连接”，自动读取本机 `%LOCALAPPDATA%\finalshell\conn`（macOS / Linux 对应默认目录）下的全部连接与目录树，解密 FinalShell 保存的密码并以 Lshell 的 AES-256-GCM 重新加密保存；目录层级与中文目录名完整保留，空目录同样创建；RDP / 本地终端等非 SSH 连接会跳过并提示；重复连接自动跳过。
 - **连接目录树**：支持多级目录管理（路径用 `/` 分隔，如 `生产环境/电商/Web`），目录可展开 / 折叠、新建子目录、重命名、删除；删除目录时其中的连接自动移动到上级目录而不会丢失连接；新建或编辑连接时可选择已有目录或直接输入多级路径，导入的主机自动归入 `SSH Config` 目录。桌面端侧边栏与 Android 连接面板均以树形缩进展示。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
+- **资源看板**：连接建立后可在“终端 / 资源看板 / 文件管理”之间切换。看板每 2 秒自动采集并刷新当前会话所在机器的 CPU 使用率与 1/5/15 分钟负载、内存与 Swap、网络实时上下行速率与累计流量、根目录与全部磁盘挂载点使用率。桌面端与 Android 端均支持，采集命令只读且不会干扰交互式终端。
+- **文件管理（SFTP）**：连接后可浏览远程目录（支持地址栏输入路径、上级目录、刷新），双击文件夹进入、文件可在线预览文本（最大 256 KB）与图片（最大 5 MB）；支持上传本地文件（可多选、覆盖同名文件、显示进度）与下载远程文件到本地；Android 端通过系统文件选择器 / 保存对话框完成上传下载。桌面端与 Android 端均支持。
 - **内置 Nerd Font**：桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统额外安装字体即可完整显示 zsh / oh-my-zsh / Powerlevel10k 等主题中的 Powerline 分隔符与 Nerd Font 图标。
 - **自动检查更新**：启动后自动请求 GitHub Releases 最新版本并在后台比对；发现新版本时弹窗展示更新内容与安装包大小，点击“立即更新”后下载并校验 SHA-256（直连 GitHub 下载过慢或失败时自动切换备用下载线路；Windows 随后自动启动安装向导并退出旧版本；Android 调用系统安装程序并引导授权“安装未知应用”）。桌面端侧边栏刷新图标与 Android 设置页均提供“检查更新”入口；离线或检查失败时启动检查静默跳过。
 - **主机密钥校验**：每个工作区独立维护 `known_hosts`。支持“首次信任”（自动保存新主机密钥）和“严格校验”两种策略；主机密钥发生变化时始终拒绝连接。
@@ -67,7 +69,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.5.exe
+dist\Lshell-Setup-0.1.6.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -110,7 +112,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.1.5.apk
+dist\Lshell-Android-0.1.6.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
