@@ -6,10 +6,27 @@
 
     <groupId>com.lshell</groupId>
     <artifactId>lshell</artifactId>
-    <version>0.1.6</version>
+    <version>0.1.7</version>
     <packaging>jar</packaging>
     <name>Lshell</name>
     <description>Lshell desktop — SSH workspace with an AI copilot and smart command completion</description>
+
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/licenses/MIT</url>
+            <distribution>repo</distribution>
+            <comments>Copyright (c) 2026 Lshell contributors. 第三方组件许可见 THIRD-PARTY-NOTICES.md。</comments>
+        </license>
+    </licenses>
+
+    <url>https://github.com/liamliu1986/lshell</url>
+
+    <scm>
+        <connection>scm:git:https://github.com/liamliu1986/lshell.git</connection>
+        <developerConnection>scm:git:git@github.com:liamliu1986/lshell.git</developerConnection>
+        <url>https://github.com/liamliu1986/lshell</url>
+    </scm>
 
     <properties>
         <java.version>21</java.version>

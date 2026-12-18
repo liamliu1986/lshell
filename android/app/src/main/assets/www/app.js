@@ -171,6 +171,42 @@ function confirmDialog(title, message, okText, danger) {
     });
 }
 
+const MIT_LICENSE_TEXT = `MIT License
+
+Copyright (c) 2026 Lshell contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+function openLicense() {
+    openModal(
+        '<div class="modal-head"><div class="modal-title">开源许可与第三方声明</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-hint">Lshell 以 MIT License 开源，欢迎 fork、修改与再分发；分发时请保留许可声明与版权信息。' +
+        '第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J）与 JetBrainsMono Nerd Font 字体的许可，' +
+        '详见仓库中的 THIRD-PARTY-NOTICES.md。</div>' +
+        '<pre class="preview-text" style="max-height:44vh;margin-top:8px">' + esc(MIT_LICENSE_TEXT) + '</pre>' +
+        '<div class="form-hint" style="margin-top:8px">项目主页：github.com/liamliu1986/lshell</div>' +
+        '</div>'
+    );
+}
+
 window.__handleBack = function () {
     if ($('#modal-root').innerHTML.trim()) { closeModal(); return true; }
     if (openPanelId) { closePanels(); return true; }
@@ -2326,6 +2362,7 @@ function bindEvents() {
     $('#btn-connections').addEventListener('click', () => openPanel('connections-panel'));
     $('#btn-ai').addEventListener('click', () => openPanel('ai-panel'));
     $('#btn-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
+    $('#btn-license').addEventListener('click', () => { closePanels(); openLicense(); });
     $('#backdrop').addEventListener('click', closePanels);
     $$('.close-panel').forEach(b => b.addEventListener('click', closePanels));
 

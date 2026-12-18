@@ -75,7 +75,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.6.exe
+dist\Lshell-Setup-0.1.7.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -118,7 +118,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.1.6.apk
+dist\Lshell-Android-0.1.7.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
@@ -148,6 +148,25 @@ dist\Lshell-Android-0.1.6.apk
 - `known_hosts`：本工作区信任的 SSH 主机密钥。
 
 更新连接或供应商时密钥字段的语义：留空（`null`）表示保留原值，传入空字符串 `""` 表示清除，非空字符串表示替换。
+
+## 开源许可
+
+Lshell 以 **MIT License** 开源发布，完整许可文本见仓库根目录的 [`LICENSE`](LICENSE)：
+
+```
+MIT License
+
+Copyright (c) 2026 Lshell contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, ... （完整条款见 LICENSE）
+```
+
+- 欢迎 fork、修改与再分发；分发时请保留版权声明与本许可声明。
+- 项目内置的第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J 等）与 **JetBrainsMono Nerd Font** 字体遵循各自许可，详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
+- 桌面端左下角与 Android 端「设置」中均可直接查看开源许可与第三方声明。
+- 贡献代码即表示同意以相同的 MIT 许可协议贡献。
 
 ## 使用说明
 

@@ -6,6 +6,7 @@ import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.dto.ProviderDtos.RoutingDto;
 import com.lshell.service.ConnectionService;
 import com.lshell.ui.Widgets.CardPanel;
+import com.lshell.update.UpdateSupport;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -67,6 +68,8 @@ public class ConnectionSidebar extends JPanel {
     private Runnable onImportFinalShell = () -> {
     };
     private Runnable onOpenSettings = () -> {
+    };
+    private Runnable onOpenLicense = () -> {
     };
     private Runnable onCheckUpdates = () -> {
     };
@@ -240,6 +243,15 @@ public class ConnectionSidebar extends JPanel {
         aiCard.add(configure, BorderLayout.EAST);
 
         footerWrap.add(aiCard, BorderLayout.CENTER);
+
+        JPanel metaRow = Widgets.transparent(new BorderLayout());
+        JButton licenseLink = Widgets.linkButton("开源许可", Theme.TEXT_MUTED);
+        licenseLink.setToolTipText("查看 MIT 开源许可与第三方组件声明");
+        licenseLink.addActionListener(e -> onOpenLicense.run());
+        metaRow.add(licenseLink, BorderLayout.WEST);
+        JLabel versionLabel = Widgets.label("v" + UpdateSupport.CURRENT_VERSION, 11, Theme.TEXT_FAINT);
+        metaRow.add(versionLabel, BorderLayout.EAST);
+        footerWrap.add(metaRow, BorderLayout.SOUTH);
         add(footerWrap, BorderLayout.SOUTH);
 
         refresh();
@@ -264,6 +276,11 @@ public class ConnectionSidebar extends JPanel {
 
     public void setOnImportFinalShell(Runnable callback) {
         this.onImportFinalShell = callback == null ? () -> {
+        } : callback;
+    }
+
+    public void setOnOpenLicense(Runnable callback) {
+        this.onOpenLicense = callback == null ? () -> {
         } : callback;
     }
 

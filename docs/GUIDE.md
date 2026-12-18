@@ -413,6 +413,16 @@ Windows：退出 Lshell 后删除 `~/.lshell`。Android：在系统设置中清�
 
 ---
 
+## 12. 开源许可与致谢
+
+- Lshell 以 **MIT License** 开源发布，完整条款见仓库根目录的 [`LICENSE`](../LICENSE)，版权声明为 `Copyright (c) 2026 Lshell contributors`。
+- 分发本软件或其衍生作品时，请保留版权声明与 MIT 许可声明。
+- 内置第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J 等）以及 **JetBrainsMono Nerd Font** 字体遵循各自许可协议，详见 [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md)。
+- 在桌面端左下角点击 **开源许可**，或在 Android 端「设置」右上角点击 ⓘ，即可在应用内查看许可与第三方声明。
+- 提交 Issue 或 PR 即表示同意以相同的 MIT 许可协议贡献代码。
+
+---
+
 ## 附：从源码构建
 
 ```powershell

@@ -84,6 +84,7 @@ public class MainFrame extends JFrame {
         sidebar.setOnImport(this::importSshConfig);
         sidebar.setOnImportFinalShell(this::importFinalShellConnections);
         sidebar.setOnOpenSettings(this::openSettings);
+        sidebar.setOnOpenLicense(() -> LicenseDialog.open(this));
         sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
         sidebar.setOnCreateFolder(this::createFolder);
         sidebar.setOnRenameFolder(this::renameFolder);
