@@ -750,6 +750,16 @@ function renderSettings() {
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === state.settingsTab));
     if (state.settingsTab === 'providers') renderProvidersTab(body);
     else renderRoutingTab(body);
+    const updateSection = document.createElement('div');
+    updateSection.className = 'update-section';
+    updateSection.innerHTML = '<div class="settings-note" style="margin:0">当前版本 <span id="app-version">v' + UPDATE_FALLBACK_VERSION + '</span></div>' +
+        '<button class="btn small" id="settings-check-update">检查更新</button>';
+    body.appendChild(updateSection);
+    $('#settings-check-update').addEventListener('click', () => checkForUpdates(true));
+    call('system.version').then(v => {
+        const el = $('#app-version');
+        if (el && v) el.textContent = 'v' + v;
+    }).catch(() => {});
 }
 
 function renderProvidersTab(body) {
@@ -1484,6 +1494,127 @@ function autoGrowAiInput() {
 }
 
 /* ============================================================================================
+ * Auto update (GitHub Releases)
+ * ========================================================================================== */
+const UPDATE_FALLBACK_VERSION = '0.1.3';
+
+function checkForUpdates(manual) {
+    if (state.updateChecking) {
+        if (manual) toast('正在检查更新，请稍候…');
+        return;
+    }
+    state.updateChecking = true;
+    if (manual) toast('正在检查更新…');
+    call('update.check', {}).then(res => {
+        state.updateChecking = false;
+        if (res && res.available) {
+            showUpdateDialog(res);
+        } else if (manual) {
+            toast('当前已是最新版本 v' + ((res && res.currentVersion) || UPDATE_FALLBACK_VERSION), 'success');
+        }
+    }).catch(err => {
+        state.updateChecking = false;
+        if (manual) toast('检查更新失败：' + (err.message || err), 'error');
+    });
+}
+
+function formatUpdateSize(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+}
+
+function showUpdateDialog(info) {
+    const current = info.currentVersion || UPDATE_FALLBACK_VERSION;
+    const size = formatUpdateSize(info.assetSize);
+    const assetLine = info.assetName
+        ? ('安装包：' + esc(info.assetName) + (size ? '（' + size + '）' : ''))
+        : '安装包：Android APK';
+    const hasAsset = !!(info.assetUrl && info.assetUrl.trim());
+    openModal(
+        '<div class="modal-head"><div class="modal-title">发现新版本 v' + esc(info.version) + '</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="update-meta"><span class="badge" style="background:rgba(34,211,238,.14);color:#67e8f9">当前 v' + esc(current) + '</span>' +
+        '<span class="update-arrow">→</span><span class="badge" style="background:rgba(52,211,153,.14);color:#6ee7b7">最新 v' + esc(info.version) + '</span></div>' +
+        '<div class="form-label" style="margin-top:12px">更新内容</div>' +
+        '<div class="update-notes">' + esc(info.notes || '本次更新包含功能改进与问题修复。') + '</div>' +
+        '<div class="form-hint">' + assetLine + '</div>' +
+        '<div id="upd-progress-wrap" class="update-progress hidden">' +
+        '<div class="update-bar"><i id="upd-progress-bar"></i></div>' +
+        '<div id="upd-status" class="update-status">准备下载…</div></div>' +
+        '<div id="upd-error" class="form-error" style="margin-top:10px"></div>' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" id="upd-later" data-modal-close>稍后</button>' +
+        '<button class="btn primary" id="upd-update"' + (hasAsset ? '' : ' disabled') + '>' + (hasAsset ? '立即更新' : '暂无安装包') + '</button></div>'
+    );
+    const btn = $('#upd-update');
+    btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const later = $('#upd-later');
+        if (later) later.disabled = true;
+        const wrap = $('#upd-progress-wrap');
+        wrap.classList.remove('hidden');
+        const bar = $('#upd-progress-bar');
+        bar.style.width = '0%';
+        const status = $('#upd-status');
+        status.textContent = '正在下载更新包…';
+        status.className = 'update-status';
+        $('#upd-error').textContent = '';
+        call('update.download', {
+            url: info.assetUrl,
+            assetName: info.assetName,
+            assetDigest: info.assetDigest || '',
+            version: info.version,
+            assetSize: info.assetSize || 0
+        }).then(path => {
+            bar.style.width = '100%';
+            status.textContent = '下载与校验完成，正在打开系统安装程序…';
+            status.className = 'update-status ok';
+            return call('update.install', { path });
+        }).catch(err => {
+            $('#upd-error').textContent = err.message || '更新失败';
+            status.textContent = '更新失败';
+            status.className = 'update-status err';
+            btn.disabled = false;
+            if (later) later.disabled = false;
+        });
+    });
+}
+
+window.__updateProgress = function (percent) {
+    const bar = document.getElementById('upd-progress-bar');
+    if (bar) bar.style.width = Math.max(0, Math.min(100, percent)) + '%';
+    const status = document.getElementById('upd-status');
+    if (status) status.textContent = '正在下载更新包… ' + percent + '%';
+};
+
+window.__updateNotice = function (message) {
+    const status = document.getElementById('upd-status');
+    if (status) {
+        status.textContent = message;
+        status.className = 'update-status ok';
+    }
+    const later = document.getElementById('upd-later');
+    if (later) later.disabled = false;
+    toast(message, 'success');
+};
+
+window.__updateError = function (message) {
+    const errBox = document.getElementById('upd-error');
+    if (errBox) errBox.textContent = message;
+    const status = document.getElementById('upd-status');
+    if (status) {
+        status.textContent = '更新失败';
+        status.className = 'update-status err';
+    }
+    const btn = document.getElementById('upd-update');
+    if (btn) btn.disabled = false;
+    const later = document.getElementById('upd-later');
+    if (later) later.disabled = false;
+};
+
+/* ============================================================================================
  * Event binding & boot
  * ========================================================================================== */
 function bindEvents() {
@@ -1587,5 +1718,8 @@ window.addEventListener('DOMContentLoaded', () => {
             document.fonts.load('700 13px "Lshell Nerd Mono"')
         ]).catch(() => {})
         : Promise.resolve();
-    preload.then(loadAll).catch(err => toast('初始化失败：' + (err.message || err), 'error'));
+    preload.then(loadAll).then(() => {
+        // Automatic startup update check (silent when offline or already up to date).
+        setTimeout(() => checkForUpdates(false), 1200);
+    }).catch(err => toast('初始化失败：' + (err.message || err), 'error'));
 });

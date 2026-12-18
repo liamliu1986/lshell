@@ -45,6 +45,7 @@ public final class LshellApplication {
                 MainFrame frame = new MainFrame(context);
                 frame.setVisible(true);
                 context.store.logLocation();
+                frame.scheduleStartupUpdateCheck();
             } catch (Throwable t) {
                 log.error("Failed to open main window", t);
                 JOptionPane.showMessageDialog(null, "无法打开主窗口：\n" + rootMessage(t),

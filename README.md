@@ -13,6 +13,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 - **SSH 连接管理**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
 - **内置 Nerd Font**：桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统额外安装字体即可完整显示 zsh / oh-my-zsh / Powerlevel10k 等主题中的 Powerline 分隔符与 Nerd Font 图标。
+- **自动检查更新**：启动后自动请求 GitHub Releases 最新版本并在后台比对；发现新版本时弹窗展示更新内容与安装包大小，点击“立即更新”后下载并校验 SHA-256（Windows 随后自动启动安装向导并退出旧版本；Android 调用系统安装程序并引导授权“安装未知应用”）。桌面端侧边栏刷新图标与 Android 设置页均提供“检查更新”入口；离线或检查失败时启动检查静默跳过。
 - **主机密钥校验**：每个工作区独立维护 `known_hosts`。支持“首次信任”（自动保存新主机密钥）和“严格校验”两种策略；主机密钥发生变化时始终拒绝连接。
 - **AI 助手（OpenAI 兼容接口 / Anthropic Messages API）**：
   - 支持配置多个模型供应商，API Key 使用 **AES-256-GCM** 加密后保存在本机。
@@ -64,7 +65,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.2.exe
+dist\Lshell-Setup-0.1.3.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -105,7 +106,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.1.2.apk
+dist\Lshell-Android-0.1.3.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
@@ -116,13 +117,15 @@ dist\Lshell-Android-0.1.2.apk
 
 1. 双击运行 `Lshell-Setup-x.y.z.exe`，按中文向导完成安装（默认安装到当前用户目录，无需管理员权限）。
 2. 安装完成后可从开始菜单或桌面快捷方式启动 `Lshell`。
-3. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
+3. 应用启动后会自动检查 GitHub Releases 更新；也可以在左侧栏顶部点击刷新图标手动检查。点击“立即更新”会下载并校验 SHA-256 后启动新版本安装向导，安装完成后重新启动即可。
+4. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
 
 ### Android
 
 1. 将 `Lshell-Android-x.y.z.apk` 传到 Android 手机（Android 8.0 及以上），允许“安装未知来源应用”后安装。
-2. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
-3. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在应用私有目录，卸载应用即一并清除。
+2. 启动后自动检查 GitHub Releases 更新；也可在“设置”面板底部点击“检查更新”。点击“立即更新”会下载并校验 APK，随后调起系统安装程序；首次更新需在系统设置中允许 Lshell“安装未知应用”，授权返回后会自动继续安装。
+3. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
+4. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在应用私有目录，卸载应用即一并清除。
 
 ## 数据与安全
 

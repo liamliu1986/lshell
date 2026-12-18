@@ -56,6 +56,8 @@ public class ConnectionSidebar extends JPanel {
     };
     private Runnable onOpenSettings = () -> {
     };
+    private Runnable onCheckUpdates = () -> {
+    };
     private Consumer<ConnectionDto> onConnect = c -> {
     };
     private Consumer<ConnectionDto> onEdit = c -> {
@@ -87,9 +89,12 @@ public class ConnectionSidebar extends JPanel {
         brand.add(brandText);
         header.add(brand, BorderLayout.WEST);
 
+        JButton checkUpdates = sidebarIconButton("refresh", "检查更新");
+        checkUpdates.addActionListener(e -> onCheckUpdates.run());
         JButton settings = sidebarIconButton("settings", "模型与路由设置");
         settings.addActionListener(e -> onOpenSettings.run());
-        JPanel settingsWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 2));
+        JPanel settingsWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 2, 2));
+        settingsWrap.add(checkUpdates);
         settingsWrap.add(settings);
         header.add(settingsWrap, BorderLayout.EAST);
         JPanel north = Widgets.transparent(new BorderLayout());
@@ -221,6 +226,11 @@ public class ConnectionSidebar extends JPanel {
 
     public void setOnOpenSettings(Runnable callback) {
         this.onOpenSettings = callback == null ? () -> {
+        } : callback;
+    }
+
+    public void setOnCheckUpdates(Runnable callback) {
+        this.onCheckUpdates = callback == null ? () -> {
         } : callback;
     }
 

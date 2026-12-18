@@ -1,6 +1,10 @@
 package com.lshell.android;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -35,8 +39,19 @@ import com.lshell.ssh.SshClientService;
 import com.lshell.ssh.SshTerminalSession;
 import com.lshell.ssh.TerminalSessionManager;
 import com.lshell.store.AppStore;
+import com.lshell.update.UpdateSupport;
+import com.lshell.update.UpdateSupport.UpdateInfo;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -61,6 +76,7 @@ public class NativeBridge {
     private final AiService ai;
     private final TerminalSessionManager sessions;
     private final ExecutorService executor = Executors.newCachedThreadPool();
+    private volatile String pendingInstallPath;
 
     private final TerminalSessionManager.SessionListener sessionListener = new TerminalSessionManager.SessionListener() {
         @Override
@@ -191,11 +207,18 @@ public class NativeBridge {
             case "ai.complete":
                 return ai.complete(completeRequest(payload));
             case "system.version": {
-                try {
-                    return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
-                } catch (Exception ex) {
-                    return "0.1.0";
+                return currentVersion();
+            }
+            case "update.check":
+                return checkUpdateInfo();
+            case "update.download":
+                return downloadUpdate(payload);
+            case "update.install": {
+                final String apkPath = text(payload, "path");
+                if (apkPath != null && !apkPath.isBlank()) {
+                    activity.runOnUiThread(() -> installApk(apkPath));
                 }
+                return null;
             }
             default:
                 throw ApiException.badRequest("UNKNOWN_METHOD", "未知操作：" + method);
@@ -205,6 +228,280 @@ public class NativeBridge {
     // Manual parsing is used instead of Jackson record deserialization: it is
     // independent of Android record reflection quirks and keeps request DTOs
     // strictly aligned with the desktop contract.
+    private String currentVersion() {
+        try {
+            String v = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+            return v == null ? UpdateSupport.CURRENT_VERSION : v;
+        } catch (Exception ex) {
+            return UpdateSupport.CURRENT_VERSION;
+        }
+    }
+
+    // ---- Auto update -----------------------------------------------------------------------
+
+    private ObjectNode checkUpdateInfo() {
+        String current = currentVersion();
+        ObjectNode out = mapper.createObjectNode();
+        out.put("currentVersion", current);
+        String apiUrl = System.getProperty("lshell.updateApiUrl", UpdateSupport.LATEST_RELEASE_API);
+        JsonNode root = fetchJson(apiUrl, "Lshell-Android/" + current);
+        if (root == null) {
+            out.put("available", false);
+            return out;
+        }
+        UpdateInfo info = UpdateSupport.parseRelease(root, UpdateSupport.ANDROID_ASSET_REGEX);
+        boolean available = info != null && !info.version().isBlank()
+                && UpdateSupport.isNewer(info.version(), current);
+        out.put("available", available);
+        if (info != null) {
+            out.put("version", info.version());
+            out.put("notes", info.notes() == null ? "" : info.notes());
+            out.put("releaseUrl", info.releaseUrl() == null ? "" : info.releaseUrl());
+            out.put("assetName", info.assetName() == null ? "" : info.assetName());
+            out.put("assetUrl", info.assetUrl() == null ? "" : info.assetUrl());
+            out.put("assetSize", info.assetSize());
+            out.put("assetDigest", info.assetDigest() == null ? "" : info.assetDigest());
+        }
+        return out;
+    }
+
+    private JsonNode fetchJson(String url, String userAgent) {
+        HttpURLConnection connection = null;
+        try {
+            URL target = URI.create(url).toURL();
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(12_000);
+            connection.setReadTimeout(20_000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("User-Agent", userAgent);
+            int status = connection.getResponseCode();
+            if (status == 403 || status == 429) {
+                throw ApiException.badGateway("UPDATE_CHECK_FAILED", "GitHub 接口请求过于频繁，请稍后再试。");
+            }
+            if (status == 404) {
+                return null;
+            }
+            if (status < 200 || status >= 300) {
+                throw ApiException.badGateway("UPDATE_CHECK_FAILED", "检查更新失败（HTTP " + status + "）。");
+            }
+            String body = readStream(connection.getInputStream());
+            if (body.isBlank()) {
+                throw ApiException.badGateway("UPDATE_CHECK_FAILED", "更新服务返回了空响应。");
+            }
+            return mapper.readTree(body);
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (SocketTimeoutException ex) {
+            throw ApiException.badGateway("UPDATE_CHECK_FAILED", "检查更新超时，请检查网络后重试。");
+        } catch (Exception ex) {
+            String detail = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            throw ApiException.badGateway("UPDATE_CHECK_FAILED", "无法连接更新服务：" + detail);
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static String readStream(InputStream in) throws Exception {
+        if (in == null) {
+            return "";
+        }
+        try (InputStream stream = in) {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = stream.read(chunk)) >= 0) {
+                buffer.write(chunk, 0, read);
+            }
+            return buffer.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    private String downloadUpdate(JsonNode payload) {
+        String url = text(payload, "assetUrl");
+        String assetName = text(payload, "assetName");
+        String digest = text(payload, "assetDigest");
+        String version = text(payload, "version");
+        if (url == null || url.isBlank()) {
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "该版本没有提供 Android 安装包。");
+        }
+        String safeName = (assetName == null || assetName.isBlank()
+                ? "Lshell-Android-" + (version == null ? "latest" : version) + ".apk" : assetName)
+                .replaceAll("[^A-Za-z0-9._-]", "_");
+        File dir = new File(activity.getCacheDir(), "updates");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法创建更新缓存目录。");
+        }
+        File target = new File(dir, safeName);
+        File part = new File(dir, safeName + ".part");
+        if (target.isFile() && digest != null && !digest.isBlank() && digestMatchesFile(target, digest)) {
+            return target.getAbsolutePath();
+        }
+        HttpURLConnection connection = null;
+        InputStream in = null;
+        OutputStream out = null;
+        boolean success = false;
+        try {
+            URL targetUrl = URI.create(url).toURL();
+            connection = (HttpURLConnection) targetUrl.openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(300_000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "Lshell-Android/" + currentVersion());
+            connection.setRequestProperty("Accept", "application/octet-stream");
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包失败（HTTP " + status + "）。");
+            }
+            long total = connection.getContentLengthLong();
+            if (total <= 0 && payload.hasNonNull("assetSize")) {
+                total = payload.get("assetSize").asLong(0);
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            in = connection.getInputStream();
+            out = new FileOutputStream(part);
+            byte[] buffer = new byte[16 * 1024];
+            long downloaded = 0;
+            int lastPercent = -1;
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                out.write(buffer, 0, read);
+                md.update(buffer, 0, read);
+                downloaded += read;
+                if (total > 0) {
+                    int percent = (int) Math.min(100, downloaded * 100 / total);
+                    if (percent != lastPercent) {
+                        lastPercent = percent;
+                        emitUpdateProgress(percent);
+                    }
+                }
+            }
+            out.flush();
+            out.close();
+            out = null;
+            in.close();
+            in = null;
+            String actualHex = UpdateSupport.toHex(md.digest());
+            if (!UpdateSupport.digestMatches(digest, actualHex)) {
+                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "更新包校验失败（SHA-256 不匹配），已取消安装。");
+            }
+            if (target.exists() && !target.delete()) {
+                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法替换旧的更新包。");
+            }
+            if (!part.renameTo(target)) {
+                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法保存更新包。");
+            }
+            success = true;
+            return target.getAbsolutePath();
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (SocketTimeoutException ex) {
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包超时，请检查网络后重试。");
+        } catch (Exception ex) {
+            String detail = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包失败：" + detail);
+        } finally {
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Exception ignored) {
+                // ignore
+            }
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Exception ignored) {
+                // ignore
+            }
+            if (connection != null) {
+                connection.disconnect();
+            }
+            if (!success && part.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
+        }
+    }
+
+    private static boolean digestMatchesFile(File file, String expectedDigest) {
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            return UpdateSupport.digestMatches(expectedDigest, UpdateSupport.sha256Hex(in));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private void emitUpdateProgress(int percent) {
+        runJs("window.__updateProgress && window.__updateProgress(" + percent + ")");
+    }
+
+    private void emitUpdateNotice(String message) {
+        try {
+            runJs("window.__updateNotice && window.__updateNotice(" + mapper.writeValueAsString(message) + ")");
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void emitUpdateError(String message) {
+        try {
+            runJs("window.__updateError && window.__updateError(" + mapper.writeValueAsString(message) + ")");
+        } catch (Exception ignored) {
+            // ignore
+        }
+    }
+
+    private void installApk(String path) {
+        File file = new File(path);
+        if (!file.isFile()) {
+            emitUpdateError("安装包不存在，请重新下载。");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPath = path;
+            try {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + activity.getPackageName()));
+                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(settings);
+                emitUpdateNotice("请在系统设置中允许 Lshell 安装未知应用，返回后将自动继续安装");
+            } catch (Exception ex) {
+                emitUpdateError("无法打开“安装未知应用”设置：" + ex.getMessage());
+            }
+            return;
+        }
+        pendingInstallPath = null;
+        Uri uri = new Uri.Builder()
+                .scheme("content")
+                .authority(activity.getPackageName() + ".updates")
+                .appendPath(file.getName())
+                .build();
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, UpdateFileProvider.MIME_APK);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(intent);
+            emitUpdateNotice("已打开系统安装程序，请按提示完成安装");
+        } catch (Exception ex) {
+            emitUpdateError("无法启动系统安装程序：" + ex.getMessage());
+        }
+    }
+
+    /** Called from MainActivity.onResume: resumes a pending install after the user grants permission. */
+    public void onResume() {
+        String pending = pendingInstallPath;
+        if (pending != null && !pending.isBlank() && Build.VERSION.SDK_INT >= 26
+                && activity.getPackageManager().canRequestPackageInstalls()) {
+            installApk(pending);
+        }
+    }
+
     private ConnectionRequest connectionRequest(JsonNode p) {
         try {
             AuthType authType = enumValue(AuthType.class, text(p, "authType"));

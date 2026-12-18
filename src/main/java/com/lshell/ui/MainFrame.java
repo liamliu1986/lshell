@@ -3,6 +3,9 @@ package com.lshell.ui;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AuthType;
+import com.lshell.update.DesktopUpdateService;
+import com.lshell.update.UpdateSupport;
+import com.lshell.update.UpdateSupport.UpdateInfo;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -42,6 +45,8 @@ public class MainFrame extends JFrame {
     private final TerminalWorkspace workspace;
     private final ComposerPanel composer;
     private final AiChatPanel chatPanel;
+    private final DesktopUpdateService updateService = new DesktopUpdateService();
+    private boolean updateChecking;
 
     public MainFrame(AppContext context) {
         super("Lshell · SSH 智能工作台");
@@ -60,6 +65,7 @@ public class MainFrame extends JFrame {
         sidebar.setOnNewConnection(this::newConnection);
         sidebar.setOnImport(this::importSshConfig);
         sidebar.setOnOpenSettings(this::openSettings);
+        sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
         sidebar.setOnConnect(this::connectTo);
         sidebar.setOnEdit(this::editConnection);
         sidebar.setOnDelete(this::deleteConnection);
@@ -211,6 +217,54 @@ public class MainFrame extends JFrame {
         sidebar.refreshAiStatus();
         chatPanel.refreshModel();
         chatPanel.refreshSessionState();
+    }
+
+    /** Schedules the automatic update check shortly after startup without blocking the UI. */
+    public void scheduleStartupUpdateCheck() {
+        javax.swing.Timer timer = new javax.swing.Timer(1500, e -> checkForUpdates(false));
+        timer.setRepeats(false);
+        timer.start();
+    }
+
+    /**
+     * Checks GitHub Releases for a newer version. Automatic startup checks stay
+     * silent on failure; manual checks always report the result via toasts.
+     */
+    public void checkForUpdates(boolean manual) {
+        if (updateChecking) {
+            if (manual) {
+                toasts.info("正在检查更新，请稍候…");
+            }
+            return;
+        }
+        updateChecking = true;
+        if (manual) {
+            toasts.info("正在检查更新…");
+        }
+        SwingWorker<UpdateInfo, Void> worker = new SwingWorker<>() {
+            @Override
+            protected UpdateInfo doInBackground() {
+                return updateService.checkForUpdate();
+            }
+
+            @Override
+            protected void done() {
+                updateChecking = false;
+                try {
+                    UpdateInfo info = get();
+                    if (info != null) {
+                        UpdateDialog.show(MainFrame.this, updateService, info, MainFrame.this::shutdown);
+                    } else if (manual) {
+                        toasts.success("当前已是最新版本 v" + UpdateSupport.CURRENT_VERSION);
+                    }
+                } catch (Exception ex) {
+                    if (manual) {
+                        toasts.error("检查更新失败：" + errorMessage(ex));
+                    }
+                }
+            }
+        };
+        worker.execute();
     }
 
     private void connectTo(ConnectionDto connection) {
