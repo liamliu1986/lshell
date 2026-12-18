@@ -13,7 +13,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 - **SSH 连接管理**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
 - **内置 Nerd Font**：桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统额外安装字体即可完整显示 zsh / oh-my-zsh / Powerlevel10k 等主题中的 Powerline 分隔符与 Nerd Font 图标。
-- **自动检查更新**：启动后自动请求 GitHub Releases 最新版本并在后台比对；发现新版本时弹窗展示更新内容与安装包大小，点击“立即更新”后下载并校验 SHA-256（Windows 随后自动启动安装向导并退出旧版本；Android 调用系统安装程序并引导授权“安装未知应用”）。桌面端侧边栏刷新图标与 Android 设置页均提供“检查更新”入口；离线或检查失败时启动检查静默跳过。
+- **自动检查更新**：启动后自动请求 GitHub Releases 最新版本并在后台比对；发现新版本时弹窗展示更新内容与安装包大小，点击“立即更新”后下载并校验 SHA-256（直连 GitHub 下载过慢或失败时自动切换备用下载线路；Windows 随后自动启动安装向导并退出旧版本；Android 调用系统安装程序并引导授权“安装未知应用”）。桌面端侧边栏刷新图标与 Android 设置页均提供“检查更新”入口；离线或检查失败时启动检查静默跳过。
 - **主机密钥校验**：每个工作区独立维护 `known_hosts`。支持“首次信任”（自动保存新主机密钥）和“严格校验”两种策略；主机密钥发生变化时始终拒绝连接。
 - **AI 助手（OpenAI 兼容接口 / Anthropic Messages API）**：
   - 支持配置多个模型供应商，API Key 使用 **AES-256-GCM** 加密后保存在本机。
@@ -79,6 +79,8 @@ dist\Lshell-Setup-0.1.3.exe
 | `lshell.dataDir` | `LSHELL_DATA_DIR` | `${user.home}/.lshell` | 本地数据目录 |
 | `lshell.connectTimeoutMs` | `LSHELL_CONNECT_TIMEOUT_MS` | `12000` | SSH 连接超时（毫秒） |
 | `lshell.execDefaultTimeoutSeconds` | `LSHELL_EXEC_TIMEOUT_SECONDS` | `60` | AI 批准的命令执行超时（秒），超时会向终端发送 Ctrl+C 中断 |
+| `lshell.updateMirror` | — | `https://gh-proxy.com/,https://ghproxy.net/` | 更新包备用下载镜像前缀（逗号分隔），直连 GitHub 过慢时按顺序尝试；下载后仍会校验 GitHub Release 提供的 SHA-256 |
+| `lshell.updateApiUrl` | — | GitHub Releases API | 仅用于测试/自建镜像的更新检查接口地址 |
 
 示例：
 

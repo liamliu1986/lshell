@@ -1562,7 +1562,7 @@ function showUpdateDialog(info) {
         status.className = 'update-status';
         $('#upd-error').textContent = '';
         call('update.download', {
-            url: info.assetUrl,
+            assetUrl: info.assetUrl,
             assetName: info.assetName,
             assetDigest: info.assetDigest || '',
             version: info.version,

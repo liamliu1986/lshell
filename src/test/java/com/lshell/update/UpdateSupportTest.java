@@ -66,6 +66,19 @@ class UpdateSupportTest {
     }
 
     @Test
+    void downloadUrlsPreferDirectThenMirrors() {
+        String asset = "https://github.com/liamliu1986/lshell/releases/download/v0.1.3/Lshell-Android-0.1.3.apk";
+        java.util.List<String> urls = UpdateSupport.downloadUrls(asset);
+        assertEquals(asset, urls.get(0));
+        assertTrue(urls.size() >= 2);
+        assertTrue(urls.get(1).contains("gh-proxy"));
+        assertTrue(urls.get(1).endsWith(asset));
+        assertTrue(UpdateSupport.downloadUrls("  ").isEmpty());
+        assertEquals(java.util.List.of("https://example.com/a.apk"),
+                UpdateSupport.downloadUrls("https://example.com/a.apk"));
+    }
+
+    @Test
     void verifiesSha256Digest() throws Exception {
         String hex = UpdateSupport.sha256Hex(new ByteArrayInputStream("lshell-update".getBytes(StandardCharsets.UTF_8)));
         assertEquals(64, hex.length());

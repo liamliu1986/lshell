@@ -6,7 +6,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Platform-independent helpers for the GitHub Releases based auto-updater.
@@ -134,6 +138,39 @@ public final class UpdateSupport {
         }
         return new UpdateInfo(version, tag, notes == null ? "" : notes.trim(), releaseUrl,
                 assetName, assetUrl, assetSize, assetDigest);
+    }
+
+    /**
+     * Download URLs to try in order: the GitHub asset URL first, followed by
+     * optional mirrors (for networks where GitHub release assets are slow).
+     * The SHA-256 digest published by the GitHub API is verified for every
+     * attempt, so a mirror cannot substitute a different file.
+     * Override mirrors on desktop with {@code -Dlshell.updateMirror=url1,url2}.
+     */
+    public static List<String> downloadUrls(String assetUrl) {
+        List<String> urls = new ArrayList<>();
+        if (assetUrl == null || assetUrl.isBlank()) {
+            return urls;
+        }
+        String direct = assetUrl.trim();
+        urls.add(direct);
+        if (direct.startsWith("https://github.com/")) {
+            String mirrorSetting = System.getProperty("lshell.updateMirror",
+                    "https://gh-proxy.com/,https://ghproxy.net/");
+            Set<String> seen = new LinkedHashSet<>();
+            seen.add(direct);
+            for (String part : mirrorSetting.split(",")) {
+                String prefix = part.trim();
+                if (prefix.isEmpty()) {
+                    continue;
+                }
+                String candidate = (prefix.endsWith("/") ? prefix : prefix + "/") + direct;
+                if (seen.add(candidate)) {
+                    urls.add(candidate);
+                }
+            }
+        }
+        return urls;
     }
 
     /** Computes the lowercase hex SHA-256 of the given stream (stream is not closed). */

@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -43,6 +44,7 @@ import com.lshell.update.UpdateSupport;
 import com.lshell.update.UpdateSupport.UpdateInfo;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -322,6 +324,9 @@ public class NativeBridge {
 
     private String downloadUpdate(JsonNode payload) {
         String url = text(payload, "assetUrl");
+        if (url == null || url.isBlank()) {
+            url = text(payload, "url");
+        }
         String assetName = text(payload, "assetName");
         String digest = text(payload, "assetDigest");
         String version = text(payload, "version");
@@ -338,91 +343,114 @@ public class NativeBridge {
         File target = new File(dir, safeName);
         File part = new File(dir, safeName + ".part");
         if (target.isFile() && digest != null && !digest.isBlank() && digestMatchesFile(target, digest)) {
+            emitUpdateProgress(100);
             return target.getAbsolutePath();
         }
+        long declaredSize = payload.hasNonNull("assetSize") ? payload.get("assetSize").asLong(0) : 0;
+        Exception lastError = null;
+        boolean downloaded = false;
+        for (String candidate : UpdateSupport.downloadUrls(url)) {
+            try {
+                Log.i("LshellUpdate", "downloading from " + candidate);
+                downloadUpdateFrom(candidate, part, declaredSize);
+                Log.i("LshellUpdate", "downloaded " + part.length() + " bytes from " + candidate);
+                downloaded = true;
+                break;
+            } catch (Exception ex) {
+                Log.w("LshellUpdate", "attempt failed: " + candidate + " -> " + ex);
+                lastError = ex;
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
+        }
+        if (!downloaded) {
+            if (lastError instanceof ApiException api) {
+                throw api;
+            }
+            String detail = lastError == null ? "未知错误"
+                    : (lastError.getMessage() == null ? lastError.getClass().getSimpleName() : lastError.getMessage());
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包失败：" + detail);
+        }
+        String actualHex;
+        try (InputStream in = new java.io.FileInputStream(part)) {
+            actualHex = UpdateSupport.sha256Hex(in);
+        } catch (Exception ex) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法校验更新包：" + ex.getMessage());
+        }
+        if (!UpdateSupport.digestMatches(digest, actualHex)) {
+            Log.w("LshellUpdate", "digest mismatch expected=" + digest + " actual=" + actualHex + " size=" + part.length());
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "更新包校验失败（SHA-256 不匹配），已取消安装。");
+        }
+        if (target.exists() && !target.delete()) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法替换旧的更新包。");
+        }
+        if (!part.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法保存更新包。");
+        }
+        return target.getAbsolutePath();
+    }
+
+    private void downloadUpdateFrom(String url, File part, long declaredSize) throws Exception {
         HttpURLConnection connection = null;
-        InputStream in = null;
-        OutputStream out = null;
         boolean success = false;
         try {
             URL targetUrl = URI.create(url).toURL();
             connection = (HttpURLConnection) targetUrl.openConnection();
             connection.setRequestMethod("GET");
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(300_000);
+            connection.setConnectTimeout(12_000);
+            connection.setReadTimeout(15_000);
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("User-Agent", "Lshell-Android/" + currentVersion());
             connection.setRequestProperty("Accept", "application/octet-stream");
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
-                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包失败（HTTP " + status + "）。");
+                throw new IOException("下载更新包失败（HTTP " + status + "）。");
             }
             long total = connection.getContentLengthLong();
-            if (total <= 0 && payload.hasNonNull("assetSize")) {
-                total = payload.get("assetSize").asLong(0);
+            if (total <= 0) {
+                total = declaredSize;
             }
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            in = connection.getInputStream();
-            out = new FileOutputStream(part);
-            byte[] buffer = new byte[16 * 1024];
-            long downloaded = 0;
-            int lastPercent = -1;
-            int read;
-            while ((read = in.read(buffer)) >= 0) {
-                out.write(buffer, 0, read);
-                md.update(buffer, 0, read);
-                downloaded += read;
-                if (total > 0) {
-                    int percent = (int) Math.min(100, downloaded * 100 / total);
-                    if (percent != lastPercent) {
-                        lastPercent = percent;
-                        emitUpdateProgress(percent);
+            long start = System.currentTimeMillis();
+            try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(part)) {
+                byte[] buffer = new byte[16 * 1024];
+                long downloaded = 0;
+                int lastPercent = -1;
+                int read;
+                while ((read = in.read(buffer)) >= 0) {
+                    out.write(buffer, 0, read);
+                    downloaded += read;
+                    long elapsed = System.currentTimeMillis() - start;
+                    if (elapsed > 10 * 60 * 1000L) {
+                        throw new IOException("下载超时，请检查网络后重试。");
+                    }
+                    if (elapsed > 12_000 && downloaded < 512 * 1024) {
+                        throw new IOException("下载速度过慢，正在尝试备用下载线路…");
+                    }
+                    if (total > 0) {
+                        int percent = (int) Math.min(100, downloaded * 100 / total);
+                        if (percent != lastPercent) {
+                            lastPercent = percent;
+                            emitUpdateProgress(percent);
+                        }
                     }
                 }
             }
-            out.flush();
-            out.close();
-            out = null;
-            in.close();
-            in = null;
-            String actualHex = UpdateSupport.toHex(md.digest());
-            if (!UpdateSupport.digestMatches(digest, actualHex)) {
-                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "更新包校验失败（SHA-256 不匹配），已取消安装。");
-            }
-            if (target.exists() && !target.delete()) {
-                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法替换旧的更新包。");
-            }
-            if (!part.renameTo(target)) {
-                throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "无法保存更新包。");
-            }
             success = true;
-            return target.getAbsolutePath();
-        } catch (ApiException ex) {
-            throw ex;
         } catch (SocketTimeoutException ex) {
-            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包超时，请检查网络后重试。");
-        } catch (Exception ex) {
-            String detail = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-            throw ApiException.badGateway("UPDATE_DOWNLOAD_FAILED", "下载更新包失败：" + detail);
+            throw new IOException("下载连接超时，请检查网络后重试。");
         } finally {
-            try {
-                if (out != null) {
-                    out.close();
-                }
-            } catch (Exception ignored) {
-                // ignore
-            }
-            try {
-                if (in != null) {
-                    in.close();
-                }
-            } catch (Exception ignored) {
-                // ignore
-            }
             if (connection != null) {
                 connection.disconnect();
             }
-            if (!success && part.exists()) {
+            if (!success) {
                 //noinspection ResultOfMethodCallIgnored
                 part.delete();
             }
