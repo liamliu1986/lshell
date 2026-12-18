@@ -65,7 +65,7 @@ public class ConnectionSidebar extends JPanel {
     };
     private Runnable onImport = () -> {
     };
-    private Runnable onImportFinalShell = () -> {
+    private Runnable onExport = () -> {
     };
     private Runnable onOpenSettings = () -> {
     };
@@ -170,24 +170,29 @@ public class ConnectionSidebar extends JPanel {
         folderBtn.addActionListener(e -> onCreateFolder.accept(""));
 
         JButton importBtn = new JButton(Icons.of("download", 16, Theme.TEXT_SOFT));
-        importBtn.setToolTipText("导入连接（~/.ssh/config 或 FinalShell）");
+        importBtn.setToolTipText("从 Lshell 导出文件导入连接");
         importBtn.setFocusable(false);
         importBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         importBtn.setPreferredSize(new Dimension(36, 36));
         importBtn.putClientProperty(Widgets.STYLE, "arc: 10; borderWidth: 1; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #13203a; borderColor: #2b3d5a; hoverBackground: #1a2c4c; pressedBackground: #0f1a2f;"
                 + " margin: 0, 0, 0, 0;");
-        JPopupMenu importMenu = new JPopupMenu();
-        JMenuItem sshConfigItem = new JMenuItem("从 ~/.ssh/config 导入");
-        sshConfigItem.addActionListener(e -> onImport.run());
-        JMenuItem finalShellItem = new JMenuItem("从 FinalShell 导入连接");
-        finalShellItem.addActionListener(e -> onImportFinalShell.run());
-        importMenu.add(sshConfigItem);
-        importMenu.add(finalShellItem);
-        importBtn.addActionListener(e -> importMenu.show(importBtn, 0, importBtn.getHeight()));
+        importBtn.addActionListener(e -> onImport.run());
+
+        JButton exportBtn = new JButton(Icons.of("upload", 16, Theme.TEXT_SOFT));
+        exportBtn.setToolTipText("导出连接（生成 Lshell 导出文件）");
+        exportBtn.setFocusable(false);
+        exportBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        exportBtn.setPreferredSize(new Dimension(36, 36));
+        exportBtn.putClientProperty(Widgets.STYLE, "arc: 10; borderWidth: 1; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #13203a; borderColor: #2b3d5a; hoverBackground: #1a2c4c; pressedBackground: #0f1a2f;"
+                + " margin: 0, 0, 0, 0;");
+        exportBtn.addActionListener(e -> onExport.run());
+
         JPanel eastActions = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         eastActions.add(folderBtn);
         eastActions.add(importBtn);
+        eastActions.add(exportBtn);
         actionsWrap.add(eastActions, BorderLayout.EAST);
         top.add(actionsWrap, BorderLayout.CENTER);
 
@@ -274,8 +279,8 @@ public class ConnectionSidebar extends JPanel {
         } : callback;
     }
 
-    public void setOnImportFinalShell(Runnable callback) {
-        this.onImportFinalShell = callback == null ? () -> {
+    public void setOnExport(Runnable callback) {
+        this.onExport = callback == null ? () -> {
         } : callback;
     }
 
@@ -408,7 +413,7 @@ public class ConnectionSidebar extends JPanel {
         int[] rendered = {0};
         if (all.isEmpty() && folders.isEmpty()) {
             listColumn.add(buildEmptyState("server", Theme.ACCENT, "还没有连接",
-                    "点击「新建连接」添加服务器，或从 ~/.ssh/config 一键导入。"));
+                    "点击「新建连接」添加服务器，或从 Lshell 导出文件一键导入。"));
         } else {
             renderTree("", 0, query, childFolders, directConnections, rendered);
             if (!query.isEmpty() && rendered[0] == 0) {

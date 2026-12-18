@@ -4,7 +4,6 @@ import com.lshell.common.ApiException;
 import com.lshell.common.FileIo;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ConnectionRequest;
-import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AppState;
 import com.lshell.model.AuthType;
 import com.lshell.model.ConnectionProfile;
@@ -71,6 +70,25 @@ public class ConnectionService {
         });
     }
 
+    /**
+     * Creates a connection from an imported export file. Missing secrets are
+     * tolerated here (the file may have been exported without passwords), so
+     * the user only has to fill in the credentials afterwards.
+     */
+    public ConnectionDto createImported(ConnectionRequest request) {
+        validate(request);
+        return store.update(state -> {
+            ConnectionProfile profile = new ConnectionProfile();
+            profile.setId(UUID.randomUUID().toString());
+            String now = Instant.now().toString();
+            profile.setCreatedAt(now);
+            applyRequest(profile, request, true, true);
+            state.getConnections().add(profile);
+            addWithAncestors(state, normalizeFolderPath(profile.getGroup()));
+            return toDto(profile);
+        });
+    }
+
     public ConnectionDto update(String id, ConnectionRequest request) {
         validate(request);
         return store.update(state -> {
@@ -113,73 +131,6 @@ public class ConnectionService {
 
     public ConnectionDto get(String id) {
         return store.read(state -> toDto(find(state, id)));
-    }
-
-    public ImportResult importSshConfig() {
-        Path home = Paths.get(System.getProperty("user.home"));
-        Path configPath = home.resolve(".ssh").resolve("config");
-        if (!Files.isRegularFile(configPath)) {
-            throw ApiException.notFound("SSH_CONFIG_NOT_FOUND", "未找到 ~/.ssh/config 文件，无法导入。");
-        }
-        String content;
-        try {
-            content = FileIo.readString(configPath, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw ApiException.badRequest("SSH_CONFIG_UNREADABLE", "无法读取 ~/.ssh/config：" + ex.getMessage());
-        }
-        List<SshConfigParser.ParsedHost> parsed = SshConfigParser.parse(content);
-        String localUser = System.getProperty("user.name", "root");
-        return store.update(state -> {
-            Set<String> existing = new HashSet<>();
-            for (ConnectionProfile c : state.getConnections()) {
-                existing.add(dedupeKey(c.getName(), c.getHost(), c.getPort(), c.getUsername()));
-            }
-            int imported = 0;
-            int skipped = 0;
-            List<String> importedNames = new ArrayList<>();
-            String now = Instant.now().toString();
-            for (SshConfigParser.ParsedHost h : parsed) {
-                String name = limit(h.alias().trim(), 80);
-                String host = limit(h.hostName().trim(), 255);
-                String username = limit(h.user() == null || h.user().isBlank() ? localUser : h.user().trim(), 80);
-                int port = h.port();
-                if (name.isEmpty() || host.isEmpty() || username.isEmpty()) {
-                    skipped++;
-                    continue;
-                }
-                String key = dedupeKey(name, host, port, username);
-                if (!existing.add(key)) {
-                    skipped++;
-                    continue;
-                }
-                ConnectionProfile c = new ConnectionProfile();
-                c.setId(UUID.randomUUID().toString());
-                c.setName(name);
-                c.setHost(host);
-                c.setPort(port);
-                c.setUsername(username);
-                c.setHostKeyPolicy(HostKeyPolicy.ACCEPT_NEW);
-                c.setGroup("SSH Config");
-                c.setDescription("从 ~/.ssh/config 导入");
-                String identityFile = h.identityFile();
-                if (identityFile != null && !identityFile.isBlank()) {
-                    identityFile = expandTokens(identityFile.trim(), home, host, username);
-                    if (identityFile.length() > 1024) {
-                        identityFile = identityFile.substring(0, 1024);
-                    }
-                    c.setAuthType(AuthType.PRIVATE_KEY);
-                    c.setPrivateKeyPath(identityFile);
-                } else {
-                    c.setAuthType(AuthType.PASSWORD);
-                }
-                c.setCreatedAt(now);
-                c.setUpdatedAt(now);
-                state.getConnections().add(c);
-                imported++;
-                importedNames.add(name);
-            }
-            return new ImportResult(imported, skipped, List.copyOf(importedNames), configPath.toString());
-        });
     }
 
     // ---- Connection directory tree ---------------------------------------------------------
@@ -466,6 +417,11 @@ public class ConnectionService {
     }
 
     private void applyRequest(ConnectionProfile profile, ConnectionRequest req, boolean creating) {
+        applyRequest(profile, req, creating, false);
+    }
+
+    private void applyRequest(ConnectionProfile profile, ConnectionRequest req, boolean creating,
+                              boolean allowMissingSecret) {
         profile.setName(req.name().trim());
         profile.setHost(req.host().trim());
         profile.setPort(req.port());
@@ -486,11 +442,11 @@ public class ConnectionService {
             profile.setPassphrase(req.passphrase().isEmpty() ? null : cipher.encrypt(req.passphrase()));
         }
 
-        if (profile.getAuthType() == AuthType.PASSWORD && profile.getPassword() == null) {
+        if (!allowMissingSecret && profile.getAuthType() == AuthType.PASSWORD && profile.getPassword() == null) {
             throw ApiException.badRequest("SSH_PASSWORD_REQUIRED",
                     creating ? "密码认证需要填写密码。" : "密码认证需要填写密码（已保存的密码被清空）。");
         }
-        if (profile.getAuthType() == AuthType.PRIVATE_KEY && (profile.getPrivateKeyPath() == null
+        if (!allowMissingSecret && profile.getAuthType() == AuthType.PRIVATE_KEY && (profile.getPrivateKeyPath() == null
                 || profile.getPrivateKeyPath().isBlank())) {
             throw ApiException.badRequest("SSH_KEY_REQUIRED", "私钥认证需要填写私钥文件路径。");
         }

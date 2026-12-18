@@ -1,9 +1,8 @@
 package com.lshell.ui;
 
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
-import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AuthType;
-import com.lshell.service.FinalShellImporter;
+import com.lshell.service.ConnectionTransferService;
 import com.lshell.ssh.SshTerminalSession;
 import com.lshell.update.DesktopUpdateService;
 import com.lshell.update.UpdateSupport;
@@ -14,6 +13,7 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JLayeredPane;
@@ -22,6 +22,7 @@ import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -81,8 +82,8 @@ public class MainFrame extends JFrame {
         sidebar = new ConnectionSidebar(context);
         sidebar.setPreferredSize(new Dimension(278, 720));
         sidebar.setOnNewConnection(this::newConnection);
-        sidebar.setOnImport(this::importSshConfig);
-        sidebar.setOnImportFinalShell(this::importFinalShellConnections);
+        sidebar.setOnImport(this::importConnections);
+        sidebar.setOnExport(this::exportConnections);
         sidebar.setOnOpenSettings(this::openSettings);
         sidebar.setOnOpenLicense(() -> LicenseDialog.open(this));
         sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
@@ -94,7 +95,7 @@ public class MainFrame extends JFrame {
         sidebar.setOnDelete(this::deleteConnection);
 
         // ---- Center workspace + composer + dashboard / file manager ----
-        workspace = new TerminalWorkspace(context, this::newConnection, this::importSshConfig);
+        workspace = new TerminalWorkspace(context, this::newConnection, this::importConnections);
         composer = new ComposerPanel(context, workspace, toasts);
         dashboardPanel = new SystemDashboardPanel(context, workspace);
         filePanel = new FileManagerPanel(context, workspace, toasts);
@@ -286,63 +287,82 @@ public class MainFrame extends JFrame {
         }
     }
 
-    private void importSshConfig() {
-        SwingWorker<ImportResult, Void> worker = new SwingWorker<>() {
-            @Override
-            protected ImportResult doInBackground() {
-                return context.connections.importSshConfig();
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    ImportResult result = get();
-                    sidebar.refresh();
-                    if (result.imported() > 0) {
-                        String skipped = result.skipped() > 0 ? "，跳过 " + result.skipped() + " 个重复或无效项" : "";
-                        toasts.success("已从 " + result.sshConfigPath() + " 导入 " + result.imported() + " 个连接" + skipped + "。");
-                    } else {
-                        toasts.info("没有新的可导入连接（跳过 " + result.skipped() + " 个重复或无效项）。");
-                    }
-                } catch (Exception ex) {
-                    toasts.error("导入 ~/.ssh/config 失败：" + errorMessage(ex));
-                }
-            }
-        };
-        worker.execute();
+    /** Exports all connections into a Lshell export file (fixed JSON format). */
+    private void exportConnections() {
+        ConnectionTransferDialog.showExport(this, context, toasts);
     }
 
-    private void importFinalShellConnections() {
-        toasts.info("正在从 FinalShell 导入连接…");
-        SwingWorker<FinalShellImporter.ImportResult, Void> worker = new SwingWorker<>() {
+    /** Imports connections from a Lshell export file (fixed JSON format). */
+    private void importConnections() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("选择 Lshell 连接导出文件");
+        chooser.setFileFilter(new FileNameExtensionFilter("Lshell 连接导出文件 (*.json)", "json"));
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        java.io.File file = chooser.getSelectedFile();
+        toasts.info("正在导入连接…");
+        SwingWorker<String, Void> reader = new SwingWorker<>() {
             @Override
-            protected FinalShellImporter.ImportResult doInBackground() {
-                return new FinalShellImporter().importConnections(context.connections);
+            protected String doInBackground() {
+                try {
+                    return com.lshell.common.FileIo.readString(file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+                } catch (Exception ex) {
+                    throw new IllegalStateException("无法读取导入文件：" + ex.getMessage(), ex);
+                }
+            }
+
+            @Override
+            protected void done() {
+                String json;
+                try {
+                    json = get();
+                } catch (Exception ex) {
+                    toasts.error("导入失败：" + errorMessage(ex));
+                    return;
+                }
+                String passphrase = null;
+                if (ConnectionTransferService.requiresPassphrase(json)) {
+                    passphrase = ConnectionTransferDialog.askPassphrase(MainFrame.this, file.getName());
+                    if (passphrase == null) {
+                        toasts.info("已取消导入。");
+                        return;
+                    }
+                }
+                importConnectionsFromJson(json, passphrase, file.getName());
+            }
+        };
+        reader.execute();
+    }
+
+    private void importConnectionsFromJson(String json, String passphrase, String fileName) {
+        SwingWorker<ConnectionTransferService.ImportSummary, Void> worker = new SwingWorker<>() {
+            @Override
+            protected ConnectionTransferService.ImportSummary doInBackground() {
+                return new ConnectionTransferService().importFromJson(context.connections, json, passphrase);
             }
 
             @Override
             protected void done() {
                 try {
-                    FinalShellImporter.ImportResult result = get();
+                    ConnectionTransferService.ImportSummary summary = get();
                     sidebar.refresh();
                     StringBuilder msg = new StringBuilder();
-                    msg.append("已从 FinalShell 导入 ").append(result.importedConnections()).append(" 个连接");
-                    if (result.importedFolders() > 0) {
-                        msg.append("、").append(result.importedFolders()).append(" 个目录");
+                    msg.append("已从《").append(fileName).append("》导入 ")
+                            .append(summary.importedConnections()).append(" 个连接");
+                    if (summary.importedFolders() > 0) {
+                        msg.append("、").append(summary.importedFolders()).append(" 个目录");
                     }
-                    if (result.skippedConnections() > 0 || result.skippedFolders() > 0) {
-                        int skipped = result.skippedConnections() + result.skippedFolders();
-                        msg.append("，跳过 ").append(skipped).append(" 项");
+                    if (summary.skipped() > 0) {
+                        msg.append("，跳过 ").append(summary.skipped()).append(" 项");
                     }
                     msg.append("。");
                     toasts.success(msg.toString());
-                    if (!result.warnings().isEmpty()) {
-                        for (String warning : result.warnings()) {
-                            System.out.println("[FinalShell import] " + warning);
-                        }
+                    for (String warning : summary.warnings()) {
+                        System.out.println("[connection import] " + warning);
                     }
                 } catch (Exception ex) {
-                    toasts.error("从 FinalShell 导入失败：" + errorMessage(ex));
+                    toasts.error("导入失败：" + errorMessage(ex));
                 }
             }
         };

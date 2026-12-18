@@ -57,7 +57,7 @@ public class TerminalWorkspace extends JPanel {
     private Runnable activeChangedListener = () -> {
     };
 
-    public TerminalWorkspace(AppContext context, Runnable onNewConnection, Runnable onImportConfig) {
+    public TerminalWorkspace(AppContext context, Runnable onNewConnection, Runnable onImportConnections) {
         super(new BorderLayout());
         this.context = context;
         setOpaque(true);
@@ -65,7 +65,7 @@ public class TerminalWorkspace extends JPanel {
 
         styleTabs();
         deck.setOpaque(false);
-        deck.add(buildWelcome(onNewConnection, onImportConfig), CARD_WELCOME);
+        deck.add(buildWelcome(onNewConnection, onImportConnections), CARD_WELCOME);
         deck.add(tabs, CARD_TABS);
         add(deck, BorderLayout.CENTER);
 
@@ -96,7 +96,7 @@ public class TerminalWorkspace extends JPanel {
 
     // ---- Welcome screen --------------------------------------------------------------------
 
-    private JComponent buildWelcome(Runnable onNewConnection, Runnable onImportConfig) {
+    private JComponent buildWelcome(Runnable onNewConnection, Runnable onImportConnections) {
         JPanel outer = new JPanel(new GridBagLayout());
         outer.setBackground(Theme.BG_ROOT);
 
@@ -128,8 +128,9 @@ public class TerminalWorkspace extends JPanel {
         actions.setAlignmentX(Component.CENTER_ALIGNMENT);
         JButton newBtn = Widgets.primaryButton("新建连接", Icons.of("plus", 15, new Color(0x04121f)));
         newBtn.addActionListener(e -> onNewConnection.run());
-        JButton importBtn = Widgets.secondaryButton("导入 ~/.ssh/config", Icons.of("download", 15, Theme.TEXT_SOFT));
-        importBtn.addActionListener(e -> onImportConfig.run());
+        JButton importBtn = Widgets.secondaryButton("导入连接", Icons.of("download", 15, Theme.TEXT_SOFT));
+        importBtn.setToolTipText("从 Lshell 导出文件导入连接");
+        importBtn.addActionListener(e -> onImportConnections.run());
         actions.add(newBtn);
         actions.add(importBtn);
         actions.setMaximumSize(new Dimension(620, actions.getPreferredSize().height));

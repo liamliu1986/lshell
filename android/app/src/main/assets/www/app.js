@@ -201,11 +201,107 @@ function openLicense() {
         '<div class="form-hint">Lshell 以 MIT License 开源，欢迎 fork、修改与再分发；分发时请保留许可声明与版权信息。' +
         '第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J）与 JetBrainsMono Nerd Font 字体的许可，' +
         '详见仓库中的 THIRD-PARTY-NOTICES.md。</div>' +
-        '<pre class="preview-text" style="max-height:44vh;margin-top:8px">' + esc(MIT_LICENSE_TEXT) + '</pre>' +
+        '<pre class="preview-text" style="max-height:30vh;margin-top:8px">' + esc(MIT_LICENSE_TEXT) + '</pre>' +
         '<div class="form-hint" style="margin-top:8px">项目主页：github.com/liamliu1986/lshell</div>' +
         '</div>'
     );
 }
+
+function promptPassphrase(title, hint) {
+    return new Promise(resolve => {
+        openModal(
+            '<div class="modal-head"><div class="modal-title">' + esc(title) + '</div>' +
+            '<button class="icon-btn" data-modal-close>✕</button></div>' +
+            '<div class="modal-body">' +
+            '<div class="modal-msg">' + esc(hint) + '</div>' +
+            '<input id="pp-pass" class="form-input" type="password" placeholder="导出密码" autocomplete="off">' +
+            '</div>' +
+            '<div class="modal-foot"><button class="btn" id="pp-cancel">取消</button>' +
+            '<button class="btn primary" id="pp-ok">确定</button></div>'
+        );
+        const done = v => { closeModal(); resolve(v); };
+        $('#pp-cancel').addEventListener('click', () => done(null));
+        $('#pp-ok').addEventListener('click', () => done($('#pp-pass').value));
+        $('#pp-pass').addEventListener('keydown', e => {
+            if (e.key === 'Enter') done($('#pp-pass').value);
+        });
+    });
+}
+
+function openExportDialog() {
+    openModal(
+        '<div class="modal-head"><div class="modal-title">导出连接</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="modal-msg">将所有连接与目录导出为 Lshell 导出文件（JSON），可在本机或其他电脑导入。</div>' +
+        '<label class="form-check"><input type="checkbox" id="ex-secrets"> 包含密码等敏感信息（需设置导出密码，导出后加密保存）</label>' +
+        '<input id="ex-pass" class="form-input" type="password" placeholder="导出密码（至少 4 位）" autocomplete="off">' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" id="ex-ok">选择位置并导出</button></div>'
+    );
+    $('#ex-ok').addEventListener('click', async () => {
+        const include = $('#ex-secrets').checked;
+        const pass = $('#ex-pass').value || '';
+        if (include && pass.length < 4) {
+            toast('导出密码至少需要 4 个字符', 'error');
+            return;
+        }
+        closeModal();
+        try {
+            await call('connections.exportFile', { includeSecrets: include, passphrase: include ? pass : null });
+        } catch (e) {
+            toast('导出失败：' + (e.message || e), 'error');
+        }
+    });
+}
+
+async function startImportConnections() {
+    try {
+        await call('connections.importFile', {});
+    } catch (e) {
+        toast('导入失败：' + (e.message || e), 'error');
+    }
+}
+
+window.__transferEvent = function (json) {
+    let ev;
+    try { ev = JSON.parse(json); } catch (e) { return; }
+    if (ev.action === 'export') {
+        if (ev.status === 'done') {
+            toast(ev.message || '连接已导出到所选位置', 'success');
+        } else if (ev.status === 'error') {
+            toast(ev.message || '导出失败', 'error');
+        }
+        return;
+    }
+    if (ev.action === 'import') {
+        if (ev.status === 'error') {
+            toast(ev.message || '导入失败', 'error');
+            return;
+        }
+        if (ev.status !== 'picked') {
+            return;
+        }
+        (async () => {
+            let pass = null;
+            if (ev.needsPassphrase) {
+                pass = await promptPassphrase('输入导出密码', '该导出文件包含加密的密码，请输入导出时设置的导出密码。');
+                if (!pass) return;
+            }
+            try {
+                const res = await call('connections.importJson', { json: ev.json, passphrase: pass });
+                await refreshConnections();
+                let msg = '已导入 ' + res.imported + ' 个连接';
+                if (res.folders) msg += '、' + res.folders + ' 个目录';
+                if (res.skipped) msg += '，跳过 ' + res.skipped + ' 项';
+                toast(msg, 'success');
+            } catch (e) {
+                toast('导入失败：' + (e.message || e), 'error');
+            }
+        })();
+    }
+};
 
 window.__handleBack = function () {
     if ($('#modal-root').innerHTML.trim()) { closeModal(); return true; }
@@ -2370,6 +2466,8 @@ function bindEvents() {
     $('#welcome-list').addEventListener('click', () => openPanel('connections-panel'));
     $('#conn-new-btn').addEventListener('click', () => openConnectionModal(null));
     $('#conn-new-folder-btn').addEventListener('click', () => openCreateFolderModal(''));
+    $('#conn-import-btn').addEventListener('click', () => { closePanels(); startImportConnections(); });
+    $('#conn-export-btn').addEventListener('click', () => { closePanels(); openExportDialog(); });
 
     $('#cmd-send').addEventListener('click', sendComposerCommand);
     $('#ghost-accept').addEventListener('click', acceptGhost);

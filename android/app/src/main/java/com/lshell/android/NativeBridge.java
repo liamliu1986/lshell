@@ -46,6 +46,7 @@ import com.lshell.model.AuthType;
 import com.lshell.model.HostKeyPolicy;
 import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
+import com.lshell.service.ConnectionTransferService;
 import com.lshell.service.ProviderService;
 import com.lshell.ssh.SshClientService;
 import com.lshell.monitor.SystemMetricsCollector;
@@ -102,9 +103,12 @@ public class NativeBridge {
     private volatile String pendingDownloadSessionId;
     private volatile String pendingDownloadRemotePath;
     private volatile String pendingDownloadName;
+    private volatile String pendingExportJson;
 
     public static final int REQUEST_PICK_UPLOAD = 1001;
     public static final int REQUEST_CREATE_DOWNLOAD = 1002;
+    public static final int REQUEST_CREATE_EXPORT = 1003;
+    public static final int REQUEST_OPEN_IMPORT = 1004;
 
     private final TerminalSessionManager.SessionListener sessionListener = new TerminalSessionManager.SessionListener() {
         @Override
@@ -196,8 +200,14 @@ public class NativeBridge {
             case "connections.delete":
                 connections.delete(text(payload, "id"));
                 return null;
-            case "connections.importSshConfig":
-                return connections.importSshConfig();
+            case "connections.exportFile":
+                startConnectionExport(payload);
+                return null;
+            case "connections.importFile":
+                startConnectionImport();
+                return null;
+            case "connections.importJson":
+                return importConnectionsFromJson(payload);
             case "connections.listFolders":
                 return connections.listFolders();
             case "connections.createFolder":
@@ -1014,6 +1024,145 @@ public class NativeBridge {
         }
     }
 
+    // ---- Connection export / import (fixed lshell-connections format) ----------------------
+
+    private void startConnectionExport(JsonNode payload) {
+        boolean includeSecrets = payload.path("includeSecrets").asBoolean(false);
+        String passphrase = text(payload, "passphrase");
+        final String json;
+        try {
+            json = new ConnectionTransferService().exportToJson(connections,
+                    new ConnectionTransferService.ExportOptions(includeSecrets,
+                            includeSecrets ? passphrase : null));
+        } catch (Exception ex) {
+            emitTransferEvent("export", "error", "message", safeMessage(ex));
+            return;
+        }
+        pendingExportJson = json;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/json");
+                intent.putExtra(Intent.EXTRA_TITLE, ConnectionTransferService.suggestedFileName());
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                activity.startActivityForResult(intent, REQUEST_CREATE_EXPORT);
+            } catch (Exception ex) {
+                pendingExportJson = null;
+                emitTransferEvent("export", "error", "message", "无法打开保存对话框：" + safeMessage(ex));
+            }
+        });
+    }
+
+    private void startConnectionImport() {
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                activity.startActivityForResult(intent, REQUEST_OPEN_IMPORT);
+            } catch (Exception ex) {
+                emitTransferEvent("import", "error", "message", "无法打开文件选择器：" + safeMessage(ex));
+            }
+        });
+    }
+
+    private Object importConnectionsFromJson(JsonNode payload) {
+        String json = text(payload, "json");
+        String passphrase = text(payload, "passphrase");
+        ConnectionTransferService.ImportSummary summary =
+                new ConnectionTransferService().importFromJson(connections, json, passphrase);
+        ObjectNode node = mapper.createObjectNode();
+        node.put("imported", summary.importedConnections());
+        node.put("folders", summary.importedFolders());
+        node.put("skipped", summary.skipped());
+        ArrayNode warnings = node.putArray("warnings");
+        for (String warning : summary.warnings()) {
+            warnings.add(warning);
+        }
+        return node;
+    }
+
+    private String displayNameOf(Uri uri, String fallback) {
+        try (Cursor cursor = activity.getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isBlank()) {
+                    return name;
+                }
+            }
+        } catch (Exception ignored) {
+            // fall back
+        }
+        String last = uri.getLastPathSegment();
+        return last == null || last.isBlank() ? fallback : last;
+    }
+
+    /** Writes the payload directly to the resolved file path of a picked document. */
+    private boolean writeDocumentByPath(Uri uri, byte[] bytes) {
+        String path = resolveFilePath(uri);
+        if (path == null) {
+            return false;
+        }
+        try (OutputStream out = new FileOutputStream(path)) {
+            out.write(bytes);
+            out.flush();
+            return true;
+        } catch (Exception ex) {
+            Log.w("LshellSftp", "direct path write failed: " + ex);
+            return false;
+        }
+    }
+
+    /** Fallback export target: the public Downloads/Lshell folder via MediaStore. */
+    private void exportToDownloadsFolder(byte[] bytes, String displayName) {
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Lshell");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri target = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (target == null) {
+                throw new IOException("无法在“下载”目录创建文件");
+            }
+            try (OutputStream out = activity.getContentResolver().openOutputStream(target, "w")) {
+                if (out == null) {
+                    throw new IOException("无法写入“下载”目录");
+                }
+                out.write(bytes);
+                out.flush();
+            }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            activity.getContentResolver().update(target, done, null, null);
+            emitTransferEvent("export", "done", "message", "已保存到 下载/Lshell/" + displayName);
+        } catch (Exception ex) {
+            emitTransferEvent("export", "error", "message", "导出失败：" + safeMessage(ex));
+        }
+    }
+
+    private void emitTransferEvent(String action, String status, String key, String value) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("action", action);
+        node.put("status", status);
+        if (key != null) {
+            node.put(key, value == null ? "" : value);
+        }
+        emitTransferNode(node);
+    }
+
+    private void emitTransferNode(ObjectNode node) {
+        try {
+            runJs("window.__transferEvent && window.__transferEvent("
+                    + mapper.writeValueAsString(node.toString()) + ")");
+        } catch (Exception ignored) {
+            // best effort
+        }
+    }
+
     /** Called from MainActivity.onActivityResult to finish SAF upload / download flows. */
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         stopSessionKeepAlive();
@@ -1046,7 +1195,143 @@ public class NativeBridge {
                 return;
             }
             executor.execute(() -> uploadFromUris(sessionId, remoteDir, uris));
+        } else if (requestCode == REQUEST_CREATE_EXPORT) {
+            final String json = pendingExportJson;
+            pendingExportJson = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || json == null) {
+                emitTransferEvent("export", "cancel", "message", "");
+                return;
+            }
+            final Uri uri = data.getData();
+            final String displayName = displayNameOf(uri, "lshell-connections.json");
+            executor.execute(() -> {
+                byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "rwt")) {
+                    if (out == null) {
+                        throw new IOException("无法写入所选保存位置");
+                    }
+                    out.write(bytes);
+                    out.flush();
+                } catch (Exception ex) {
+                    Log.w("LshellSftp", "SAF export failed, trying direct path: " + ex);
+                    if (writeDocumentByPath(uri, bytes)) {
+                        emitTransferEvent("export", "done", "message", "导出完成");
+                        return;
+                    }
+                    exportToDownloadsFolder(bytes, displayName);
+                    return;
+                }
+                long written = -1;
+                try (android.os.ParcelFileDescriptor pfd =
+                             activity.getContentResolver().openFileDescriptor(uri, "r")) {
+                    written = pfd == null ? -1 : pfd.getStatSize();
+                } catch (Exception ignored) {
+                    // length unknown
+                }
+                if (written <= 0) {
+                    // Some document providers silently drop writes; fall back to the public Downloads folder.
+                    Log.w("LshellSftp", "SAF export produced an empty file, falling back to Downloads");
+                    try {
+                        activity.getContentResolver().delete(uri, null, null);
+                    } catch (Exception ignored) {
+                        // ignore cleanup failure
+                    }
+                    exportToDownloadsFolder(bytes, displayName);
+                    return;
+                }
+                emitTransferEvent("export", "done", "message", "导出完成");
+            });
+        } else if (requestCode == REQUEST_OPEN_IMPORT) {
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                emitTransferEvent("import", "cancel", "message", "");
+                return;
+            }
+            final Uri uri = data.getData();
+            executor.execute(() -> {
+                try {
+                    String content = readDocumentText(uri);
+                    ObjectNode node = mapper.createObjectNode();
+                    node.put("action", "import");
+                    node.put("status", "picked");
+                    node.put("needsPassphrase", ConnectionTransferService.requiresPassphrase(content));
+                    node.put("json", content);
+                    emitTransferNode(node);
+                } catch (Exception ex) {
+                    emitTransferEvent("import", "error", "message", "读取导入文件失败：" + safeMessage(ex));
+                }
+            });
         }
+    }
+
+    /**
+     * Reads a picked document. Some document providers refuse {@code openInputStream}
+     * for their pseudo document ids, so the real file path is resolved through the
+     * {@code _data} column and read directly as a fallback.
+     */
+    private String readDocumentText(Uri uri) throws Exception {
+        try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+            if (in != null) {
+                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = in.read(chunk)) >= 0) {
+                    buffer.write(chunk, 0, read);
+                }
+                return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } catch (Exception ex) {
+            Log.w("LshellSftp", "openInputStream failed, trying direct path: " + ex);
+        }
+        String path = resolveFilePath(uri);
+        if (path == null) {
+            throw new IOException("无法读取所选文件");
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            throw new IOException("无法读取所选文件：" + path);
+        }
+        byte[] bytes = new byte[(int) file.length()];
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            int offset = 0;
+            while (offset < bytes.length) {
+                int read = in.read(bytes, offset, bytes.length - offset);
+                if (read < 0) {
+                    break;
+                }
+                offset += read;
+            }
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Resolves the real filesystem path of a document uri via the {@code _data} column. */
+    private String resolveFilePath(Uri uri) {
+        try (Cursor cursor = activity.getContentResolver().query(uri,
+                new String[]{"_data"}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String path = cursor.getString(0);
+                if (path != null && !path.isBlank()) {
+                    return path;
+                }
+            }
+        } catch (Exception ignored) {
+            // provider does not expose _data
+        }
+        try (Cursor cursor = activity.getContentResolver().query(
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                new String[]{MediaStore.MediaColumns.DATA},
+                MediaStore.MediaColumns.DISPLAY_NAME + " = ?",
+                new String[]{displayNameOf(uri, "")}, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String path = cursor.getString(0);
+                if (path != null && !path.isBlank()) {
+                    return path;
+                }
+            }
+        } catch (Exception ignored) {
+            // provider does not expose DATA
+        }
+        return null;
     }
 
     private String uploadDisplayName(Uri uri) {

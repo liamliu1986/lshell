@@ -19,7 +19,7 @@ import java.util.Set;
 public final class UpdateSupport {
 
     /** Current desktop version; keep in sync with pom.xml and the Android versionName. */
-    public static final String CURRENT_VERSION = "0.1.7";
+    public static final String CURRENT_VERSION = "0.1.8";
     public static final String REPO = "liamliu1986/lshell";
     public static final String LATEST_RELEASE_API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     public static final String LATEST_RELEASE_PAGE = "https://github.com/" + REPO + "/releases/latest";

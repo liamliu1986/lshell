@@ -4,7 +4,6 @@ import com.lshell.common.ApiException;
 import com.lshell.config.AppProperties;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ConnectionRequest;
-import com.lshell.dto.ConnectionDtos.ImportResult;
 import com.lshell.model.AuthType;
 import com.lshell.model.HostKeyPolicy;
 import com.lshell.security.SecretCipher;
@@ -127,47 +126,6 @@ class ConnectionServiceTest {
         assertTrue(service.list().isEmpty());
         assertEquals("CONNECTION_NOT_FOUND", assertThrows(ApiException.class, () -> service.delete(created.id())).getCode());
         assertEquals("CONNECTION_NOT_FOUND", assertThrows(ApiException.class, () -> service.get("missing")).getCode());
-    }
-
-    @Test
-    void importsSshConfigAndSkipsDuplicates(@TempDir Path dir) throws Exception {
-        String previousHome = System.getProperty("user.home");
-        Path fakeHome = dir.resolve("home");
-        Files.createDirectories(fakeHome.resolve(".ssh"));
-        Files.writeString(fakeHome.resolve(".ssh").resolve("config"), """
-                Host alpha
-                    HostName alpha.example.com
-                    User alice
-                    Port 2201
-                Host beta
-                    HostName beta.example.com
-                    IdentityFile ~/.ssh/id_rsa
-                Host *
-                    User ignored
-                """);
-        try {
-            System.setProperty("user.home", fakeHome.toString());
-            ConnectionService service = service(dir.resolve("data"));
-            ImportResult first = service.importSshConfig();
-            assertEquals(2, first.imported());
-            assertEquals(0, first.skipped());
-            assertEquals(java.util.List.of("alpha", "beta"), first.importedNames());
-            ConnectionDto alpha = service.list().stream().filter(c -> c.name().equals("alpha")).findFirst().orElseThrow();
-            assertEquals(2201, alpha.port());
-            assertEquals("alice", alpha.username());
-            assertEquals(AuthType.PASSWORD, alpha.authType());
-            ConnectionDto beta = service.list().stream().filter(c -> c.name().equals("beta")).findFirst().orElseThrow();
-            assertEquals(AuthType.PRIVATE_KEY, beta.authType());
-            assertTrue(beta.privateKeyPath().endsWith("id_rsa"));
-            assertEquals("SSH Config", beta.group());
-
-            ImportResult second = service.importSshConfig();
-            assertEquals(0, second.imported());
-            assertEquals(2, second.skipped());
-            assertTrue(service.listFolders().contains("SSH Config"));
-        } finally {
-            System.setProperty("user.home", previousHome);
-        }
     }
 
     private static ConnectionRequest requestIn(String name, String group) {

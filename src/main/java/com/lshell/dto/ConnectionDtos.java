@@ -47,12 +47,4 @@ public final class ConnectionDtos {
             String lastConnectedAt
     ) {
     }
-
-    public record ImportResult(
-            int imported,
-            int skipped,
-            List<String> importedNames,
-            String sshConfigPath
-    ) {
-    }
 }
