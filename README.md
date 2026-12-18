@@ -2,6 +2,12 @@
 
 Lshell 是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工作台，集成了 SSH 连接管理、交互式终端、AI 助手（命令审批后执行）以及终端命令智能补全。所有数据与凭据都保存在本机，不依赖后端服务或浏览器。
 
+## 下载安装
+
+Windows 安装程序可在 GitHub Releases 下载：
+
+<https://github.com/liamliu1986/lshell/releases/latest>
+
 ## 功能特性
 
 - **SSH 连接管理**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
