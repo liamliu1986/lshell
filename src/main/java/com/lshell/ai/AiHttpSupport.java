@@ -21,8 +21,9 @@ abstract class AiHttpSupport {
 
     static final String TOOL_NAME = "run_command";
     static final String TOOL_DESCRIPTION =
-            "在用户当前连接的远程服务器上执行一条 shell 命令。每次调用只执行一条命令（非交互式，起始目录为用户家目录，"
-                    + "不保留 cd/export 等状态）。命令只有在用户明确批准后才会真正执行，执行结果会返回给你。";
+            "在用户当前打开的交互式终端（SSH Shell）中执行一条 shell 命令。命令会直接输入到用户可见的 Shell 中运行，"
+                    + "用户能实时看到执行过程；每次调用只执行一条命令，请勿执行 vim/top 等需要交互前台阻塞的程序。"
+                    + "命令只有在用户明确批准后才会真正执行，执行结果（退出码与输出）会返回给你。";
 
     protected final ObjectMapper mapper;
     private final HttpClient httpClient;

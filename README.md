@@ -4,7 +4,7 @@ Lshell 是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工�
 
 ## 下载安装
 
-Windows 安装程序可在 GitHub Releases 下载：
+Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHub Releases 下载：
 
 <https://github.com/liamliu1986/lshell/releases/latest>
 
@@ -63,7 +63,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.1.0.exe
+dist\Lshell-Setup-0.1.1.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -85,11 +85,42 @@ $env:LSHELL_DATA_DIR = "D:\lshell-data"
 java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 ```
 
-## 安装与卸载（Windows 安装包）
+### Android APK
+
+`android/` 目录是 Android 版本（原生 WebView 外壳 + 共享桌面端核心服务 + xterm.js 终端），功能与桌面端同步：
+
+- SSH 连接管理、known_hosts 校验、密码 / 私钥认证（API Key 与密码同样使用 AES-256-GCM 加密保存在应用私有目录）；
+- 交互式终端（xterm.js）；
+- AI 助手：OpenAI 兼容接口 / Anthropic API、多供应商与路由设置、“测试连接 / 获取模型”、命令卡片“拒绝 / 执行”审批；点击执行后自动收起 AI 面板并切换到终端，命令直接在当前打开的 Shell 中实时可见地运行；
+- 底部命令输入框：AI Ghost 补全建议，点击“采纳”（或外接键盘 `Tab`）接受后发送；支持最近命令上下文。
+
+```powershell
+# 需要 JDK 17+ 与 Android SDK（platforms;android-35、build-tools;35.0.0）
+# 可通过 ANDROID_HOME 或 android\local.properties 指定 SDK
+.\android\build-apk.ps1
+```
+
+脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
+
+```
+dist\Lshell-Android-0.1.1.apk
+```
+
+最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
+
+## 安装与卸载
+
+### Windows
 
 1. 双击运行 `Lshell-Setup-x.y.z.exe`，按中文向导完成安装（默认安装到当前用户目录，无需管理员权限）。
 2. 安装完成后可从开始菜单或桌面快捷方式启动 `Lshell`。
 3. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
+
+### Android
+
+1. 将 `Lshell-Android-x.y.z.apk` 传到 Android 手机（Android 8.0 及以上），允许“安装未知来源应用”后安装。
+2. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
+3. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在应用私有目录，卸载应用即一并清除。
 
 ## 数据与安全
 

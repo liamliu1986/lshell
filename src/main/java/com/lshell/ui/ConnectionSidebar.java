@@ -16,6 +16,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
@@ -396,7 +397,7 @@ public class ConnectionSidebar extends JPanel {
         card.add(actions, BorderLayout.EAST);
 
         card.setToolTipText("点击连接 " + target);
-        card.addMouseListener(new MouseAdapter() {
+        MouseAdapter cardMouse = new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
                 if (!active) {
@@ -406,7 +407,7 @@ public class ConnectionSidebar extends JPanel {
 
             @Override
             public void mouseExited(MouseEvent e) {
-                if (!active) {
+                if (!active && !card.contains(SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), card))) {
                     card.setColors(Theme.BG_CARD, Theme.BORDER);
                 }
             }
@@ -417,8 +418,25 @@ public class ConnectionSidebar extends JPanel {
                     onConnect.accept(c);
                 }
             }
-        });
+        };
+        card.addMouseListener(cardMouse);
+        // Labels / icon tiles would otherwise swallow mouse events, making clicks
+        // on the connection name or address do nothing. Forward them to the card.
+        installCardMouseHandler(tile, cardMouse);
+        installCardMouseHandler(texts, cardMouse);
         return card;
+    }
+
+    private static void installCardMouseHandler(Component component, MouseAdapter handler) {
+        if (component == null || component instanceof JButton) {
+            return;
+        }
+        component.addMouseListener(handler);
+        if (component instanceof java.awt.Container container) {
+            for (Component child : container.getComponents()) {
+                installCardMouseHandler(child, handler);
+            }
+        }
     }
 
     private JButton miniIconButton(String iconName, String tooltip, Color color) {

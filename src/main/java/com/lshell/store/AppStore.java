@@ -3,6 +3,7 @@ package com.lshell.store;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.lshell.common.FileIo;
 import com.lshell.config.AppProperties;
 import com.lshell.model.AppState;
 import org.slf4j.Logger;
@@ -54,7 +55,7 @@ public class AppStore {
                 write(fresh);
                 return fresh;
             }
-            String json = Files.readString(file, StandardCharsets.UTF_8);
+            String json = FileIo.readString(file, StandardCharsets.UTF_8);
             if (json.isBlank()) {
                 return new AppState();
             }
@@ -94,7 +95,7 @@ public class AppStore {
         try {
             Files.createDirectories(file.getParent());
             String json = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(value);
-            Files.writeString(tempFile, json, StandardCharsets.UTF_8);
+            FileIo.writeString(tempFile, json, StandardCharsets.UTF_8);
             try {
                 Files.move(tempFile, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ex) {

@@ -1,6 +1,7 @@
 package com.lshell.service;
 
 import com.lshell.common.ApiException;
+import com.lshell.common.FileIo;
 import com.lshell.dto.ConnectionDtos.ConnectionDto;
 import com.lshell.dto.ConnectionDtos.ConnectionRequest;
 import com.lshell.dto.ConnectionDtos.ImportResult;
@@ -116,7 +117,7 @@ public class ConnectionService {
         }
         String content;
         try {
-            content = Files.readString(configPath, StandardCharsets.UTF_8);
+            content = FileIo.readString(configPath, StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw ApiException.badRequest("SSH_CONFIG_UNREADABLE", "无法读取 ~/.ssh/config：" + ex.getMessage());
         }

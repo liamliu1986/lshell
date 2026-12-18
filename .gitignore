@@ -1,6 +1,10 @@
 target/
 build/
 dist/
+android/.gradle/
+android/local.properties
+*.jks
+keystore.properties
 .idea/
 *.iml
 .vscode/

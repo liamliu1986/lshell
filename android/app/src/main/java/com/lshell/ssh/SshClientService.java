@@ -1,0 +1,233 @@
+package com.lshell.ssh;
+
+import com.jcraft.jsch.ChannelShell;
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchChangedHostKeyException;
+import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.JSchUnknownHostKeyException;
+import com.jcraft.jsch.Session;
+import com.jcraft.jsch.UIKeyboardInteractive;
+import com.jcraft.jsch.UserInfo;
+import com.lshell.common.ApiException;
+import com.lshell.config.AppProperties;
+import com.lshell.model.AuthType;
+import com.lshell.service.ConnectionService.ConnectionRuntime;
+
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+/**
+ * JSch connection factory for Android. Same host-key and error semantics as
+ * the desktop client, producing {@link SshTerminalSession} instances.
+ */
+public class SshClientService {
+
+    private final AppProperties properties;
+
+    public SshClientService(AppProperties properties) {
+        this.properties = properties;
+    }
+
+    public SshTerminalSession open(String sessionId, ConnectionRuntime conn, int cols, int rows,
+                                   Consumer<String> outputConsumer, Runnable closeListener,
+                                   Consumer<SshTerminalSession> onTerminated) {
+        Path knownHostsFile = properties.getDataDir().resolve("known_hosts");
+        JSch jsch = new JSch();
+        jsch.setHostKeyRepository(new KnownHostsRepository(knownHostsFile, conn.hostKeyPolicy()));
+
+        if (conn.authType() == AuthType.PRIVATE_KEY) {
+            String keyPath = expandHome(conn.privateKeyPath());
+            if (keyPath == null || keyPath.isBlank() || !Files.isRegularFile(Paths.get(keyPath))) {
+                throw ApiException.badRequest("SSH_KEY_NOT_FOUND", "私钥文件不存在或应用无权读取：" + keyPath);
+            }
+            try {
+                if (conn.passphrase() != null && !conn.passphrase().isEmpty()) {
+                    jsch.addIdentity(keyPath, conn.passphrase());
+                } else {
+                    jsch.addIdentity(keyPath);
+                }
+            } catch (JSchException ex) {
+                throw ApiException.badRequest("SSH_KEY_INVALID",
+                        "无法加载私钥文件：" + keyPath + "。请检查文件格式或私钥口令。");
+            }
+        }
+
+        Session session = null;
+        try {
+            session = jsch.getSession(conn.username(), conn.host(), conn.port());
+            session.setConfig("StrictHostKeyChecking", "yes");
+            session.setConfig("HashKnownHosts", "no");
+            session.setConfig("PreferredAuthentications",
+                    conn.authType() == AuthType.PASSWORD ? "password,keyboard-interactive" : "publickey");
+            if (conn.password() != null) {
+                session.setPassword(conn.password());
+            }
+            session.setUserInfo(new SessionUserInfo(conn.password(), conn.passphrase()));
+
+            session.connect(properties.getConnectTimeoutMs());
+            session.setServerAliveInterval(30_000);
+            session.setServerAliveCountMax(3);
+
+            ChannelShell channel = (ChannelShell) session.openChannel("shell");
+            channel.setPtyType("xterm-256color", cols, rows, cols * 9, rows * 18);
+            channel.setPty(true);
+            channel.connect(10_000);
+            return new SshTerminalSession(sessionId, conn, jsch, session, channel, cols, rows,
+                    outputConsumer, closeListener, onTerminated);
+        } catch (Exception ex) {
+            if (session != null) {
+                try {
+                    session.disconnect();
+                } catch (Exception ignored) {
+                    // ignore cleanup errors
+                }
+            }
+            if (ex instanceof ApiException api) {
+                throw api;
+            }
+            throw mapConnectError(conn, ex, knownHostsFile);
+        }
+    }
+
+    private ApiException mapConnectError(ConnectionRuntime conn, Exception ex, Path knownHostsFile) {
+        String target = conn.host() + ":" + conn.port();
+        if (ex instanceof JSchUnknownHostKeyException) {
+            return ApiException.badRequest("SSH_HOST_KEY_UNKNOWN",
+                    "严格校验模式下该服务器的主机密钥尚未被信任：" + safeMessage(ex)
+                            + "。首次连接请将主机密钥策略设置为“首次信任”，或手动将主机密钥加入 known_hosts。");
+        }
+        if (ex instanceof JSchChangedHostKeyException) {
+            return ApiException.badRequest("SSH_HOST_KEY_CHANGED",
+                    "远程主机 " + target + " 的主机密钥与已记录的不一致，可能存在中间人攻击，已终止连接。"
+                            + "请确认服务器是否重装，或在 " + knownHostsFile + " 中删除旧记录后重试。");
+        }
+        String message = safeMessage(ex);
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (findCause(ex, UnknownHostException.class) != null) {
+            return ApiException.badGateway("SSH_UNKNOWN_HOST", "无法解析主机名 " + conn.host() + "，请检查地址拼写。");
+        }
+        if (findCause(ex, SocketTimeoutException.class) != null || lower.contains("timed out") || lower.contains("timeout")) {
+            return ApiException.badGateway("SSH_TIMEOUT",
+                    "连接 " + target + " 超时，请检查网络、防火墙或安全组设置。");
+        }
+        if (findCause(ex, ConnectException.class) != null || lower.contains("connection refused")) {
+            return ApiException.badGateway("SSH_CONNECTION_REFUSED",
+                    "无法连接到 " + target + "：连接被拒绝。请确认 SSH 服务已启动且端口正确。");
+        }
+        if (findCause(ex, NoRouteToHostException.class) != null || lower.contains("no route to host")) {
+            return ApiException.badGateway("SSH_NO_ROUTE", "无法路由到主机 " + conn.host() + "，请检查网络设置。");
+        }
+        if (lower.contains("auth fail") || lower.contains("auth cancel") || lower.contains("userauth")
+                || lower.contains("authentication") || lower.contains("auth method")) {
+            return ApiException.badGateway("SSH_AUTH_FAILED",
+                    "SSH 认证失败（用户 " + conn.username() + "@" + conn.host() + ":" + conn.port()
+                            + "），请检查用户名、密码或私钥/口令是否正确。若用户名与远程账号不一致，请编辑连接修改用户名。");
+        }
+        if (lower.contains("invalid privatekey") || lower.contains("privatekey") || lower.contains("passphrase")
+                || lower.contains("key is encrypted")) {
+            return ApiException.badGateway("SSH_KEY_INVALID",
+                    "无法使用私钥认证，请检查私钥格式、文件权限以及私钥口令是否正确。");
+        }
+        return ApiException.badGateway("SSH_CONNECT_FAILED", "SSH 连接失败：" + target + "，" + message);
+    }
+
+    private static String safeMessage(Throwable ex) {
+        Throwable current = ex;
+        String result = null;
+        while (current != null) {
+            if (current.getMessage() != null && !current.getMessage().isBlank()) {
+                result = current.getMessage();
+                break;
+            }
+            current = current.getCause();
+        }
+        if (result == null) {
+            result = ex.getClass().getSimpleName();
+        }
+        result = result.replaceAll("\\s+", " ").trim();
+        return result.length() > 300 ? result.substring(0, 300) : result;
+    }
+
+    private static <T extends Throwable> T findCause(Throwable ex, Class<T> type) {
+        Throwable current = ex;
+        while (current != null) {
+            if (type.isInstance(current)) {
+                return type.cast(current);
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private static String expandHome(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String p = raw.trim();
+        String home = System.getProperty("user.home", "");
+        if (p.equals("~")) {
+            return home;
+        }
+        if (p.startsWith("~/") || p.startsWith("~\\")) {
+            return Paths.get(home, p.substring(2)).toString();
+        }
+        return p;
+    }
+
+    private static final class SessionUserInfo implements UserInfo, UIKeyboardInteractive {
+        private final String password;
+        private final String passphrase;
+
+        private SessionUserInfo(String password, String passphrase) {
+            this.password = password;
+            this.passphrase = passphrase;
+        }
+
+        @Override
+        public String getPassphrase() {
+            return passphrase;
+        }
+
+        @Override
+        public String getPassword() {
+            return password;
+        }
+
+        @Override
+        public boolean promptPassword(String message) {
+            return password != null;
+        }
+
+        @Override
+        public boolean promptPassphrase(String message) {
+            return passphrase != null;
+        }
+
+        @Override
+        public boolean promptYesNo(String message) {
+            return false;
+        }
+
+        @Override
+        public void showMessage(String message) {
+            // Non-interactive host: messages are surfaced through exceptions.
+        }
+
+        @Override
+        public String[] promptKeyboardInteractive(String destination, String name, String instruction,
+                                                  String[] prompt, boolean[] echo) {
+            String[] answers = new String[prompt.length];
+            for (int i = 0; i < prompt.length; i++) {
+                answers[i] = password == null ? "" : password;
+            }
+            return answers;
+        }
+    }
+}

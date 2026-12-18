@@ -1,0 +1,1579 @@
+'use strict';
+
+/* ============================================================================================
+ * Native bridge helpers
+ * ========================================================================================== */
+const pending = new Map();
+let reqSeq = 0;
+
+window.__nativeResult = function (id, json) {
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    try {
+        const env = JSON.parse(json);
+        if (env.ok) {
+            p.resolve(env.data);
+        } else {
+            const err = new Error((env.error && env.error.message) || '操作失败');
+            err.code = (env.error && env.error.code) || 'ERROR';
+            p.reject(err);
+        }
+    } catch (e) {
+        p.reject(e);
+    }
+};
+
+function call(method, payload) {
+    return new Promise((resolve, reject) => {
+        const id = 'req_' + (++reqSeq) + '_' + Date.now();
+        pending.set(id, { resolve, reject });
+        try {
+            if (!window.LshellNative) throw new Error('原生桥接不可用');
+            window.LshellNative.invoke(id, method, JSON.stringify(payload || {}));
+        } catch (e) {
+            pending.delete(id);
+            reject(e);
+        }
+    });
+}
+
+/* ============================================================================================
+ * Utilities
+ * ========================================================================================== */
+const $ = sel => document.querySelector(sel);
+const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+function esc(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function toast(message, type) {
+    const root = $('#toast-root');
+    const el = document.createElement('div');
+    el.className = 'toast' + (type ? ' ' + type : '');
+    el.textContent = message || '';
+    root.appendChild(el);
+    setTimeout(() => { el.remove(); }, 3000);
+}
+
+function fmtTime(ms) {
+    if (ms == null) return '';
+    return ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : ms + ' ms';
+}
+
+/* ============================================================================================
+ * State
+ * ========================================================================================== */
+const state = {
+    connections: [],
+    providers: [],
+    routing: { chat: { providerId: '', model: '' }, completion: { providerId: '', model: '' } },
+    active: null,          // { sessionId, connection, term, fit, closed }
+    lastConnection: null,  // for reconnect
+    connecting: null,
+    termBuffers: new Map(),
+    closedSessions: new Set(),
+    recentCommands: [],
+    ghost: '',
+    ghostSeq: 0,
+    ghostTimer: null,
+    settingsTab: 'providers'
+};
+
+const ai = {
+    history: [],
+    entries: [],
+    generation: 0,
+    requestInFlight: false,
+    awaitingApproval: false,
+    executingTool: false,
+    pendingEntry: null,
+    pendingSession: null
+};
+
+/* ============================================================================================
+ * Panels / modals
+ * ========================================================================================== */
+let openPanelId = null;
+
+function openPanel(id) {
+    closeModal();
+    closePanels();
+    const panel = document.getElementById(id);
+    if (!panel) return;
+    openPanelId = id;
+    $('#backdrop').classList.remove('hidden');
+    panel.classList.remove('hidden');
+    if (id === 'connections-panel') renderConnections();
+    if (id === 'ai-panel') { renderAi(); updateAiInputState(); scrollAiToBottom(); }
+    if (id === 'settings-panel') renderSettings();
+}
+
+function closePanels() {
+    if (!openPanelId) return;
+    const panel = document.getElementById(openPanelId);
+    if (panel) panel.classList.add('hidden');
+    $('#backdrop').classList.add('hidden');
+    openPanelId = null;
+    if (state.active && state.active.fit) setTimeout(resizeTerminal, 60);
+}
+
+function closeModal() {
+    const root = $('#modal-root');
+    if (root) root.innerHTML = '';
+}
+
+function openModal(html, onMount) {
+    const root = $('#modal-root');
+    root.innerHTML = '<div class="modal-backdrop"><div class="modal">' + html + '</div></div>';
+    const backdrop = root.querySelector('.modal-backdrop');
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(); });
+    root.querySelectorAll('[data-modal-close]').forEach(b => b.addEventListener('click', closeModal));
+    if (onMount) onMount(root);
+}
+
+function confirmDialog(title, message, okText, danger) {
+    return new Promise(resolve => {
+        openModal(
+            '<div class="modal-head"><div class="modal-title">' + esc(title) + '</div>' +
+            '<button class="icon-btn" data-modal-close>✕</button></div>' +
+            '<div class="modal-body"><div class="modal-msg">' + esc(message) + '</div></div>' +
+            '<div class="modal-foot"><button class="btn" id="cf-cancel">取消</button>' +
+            '<button class="btn ' + (danger ? 'danger' : 'primary') + '" id="cf-ok">' + esc(okText || '确定') + '</button></div>'
+        );
+        const done = v => { closeModal(); resolve(v); };
+        $('#cf-cancel').addEventListener('click', () => done(false));
+        $('#cf-ok').addEventListener('click', () => done(true));
+    });
+}
+
+window.__handleBack = function () {
+    if ($('#modal-root').innerHTML.trim()) { closeModal(); return true; }
+    if (openPanelId) { closePanels(); return true; }
+    return false;
+};
+
+/* ============================================================================================
+ * Terminal & sessions
+ * ========================================================================================== */
+const TERM_THEME = {
+    background: '#080e1a', foreground: '#dbe7f5', cursor: '#22d3ee', cursorAccent: '#080e1a',
+    selectionBackground: 'rgba(34,211,238,0.28)',
+    black: '#1a2438', red: '#f87171', green: '#34d399', yellow: '#fbbf24', blue: '#60a5fa',
+    magenta: '#c084fc', cyan: '#22d3ee', white: '#dbe7f5',
+    brightBlack: '#5f7392', brightRed: '#fca5a5', brightGreen: '#6ee7b7', brightYellow: '#fde68a',
+    brightBlue: '#93c5fd', brightMagenta: '#d8b4fe', brightCyan: '#67e8f9', brightWhite: '#ffffff'
+};
+
+function liveSessionId() {
+    return state.active && !state.active.closed ? state.active.sessionId : null;
+}
+
+function getTerminalExcerpt() {
+    try {
+        if (!state.active || !state.active.term) return '';
+        const buf = state.active.term.buffer.active;
+        const lines = [];
+        const start = Math.max(0, buf.length - 160);
+        for (let i = start; i < buf.length; i++) {
+            const line = buf.getLine(i);
+            if (line) lines.push(line.translateToString(true));
+        }
+        return lines.join('\n');
+    } catch (e) {
+        return '';
+    }
+}
+
+function showWelcome() {
+    $('#welcome').classList.remove('hidden');
+    $('#conn-status').classList.add('hidden');
+    $('#terminal-host').classList.add('hidden');
+}
+
+function showConnecting(conn) {
+    $('#welcome').classList.add('hidden');
+    $('#terminal-host').classList.add('hidden');
+    const box = $('#conn-status');
+    box.classList.remove('hidden');
+    $('#conn-status-icon').textContent = '›_';
+    $('#conn-status-title').textContent = '正在连接 ' + conn.username + '@' + conn.host + ':' + conn.port + ' …';
+    $('#conn-status-detail').textContent = '正在建立 SSH 会话，请稍候';
+    $('#conn-status-actions').innerHTML = '';
+}
+
+function showConnError(conn, message) {
+    $('#welcome').classList.add('hidden');
+    $('#terminal-host').classList.add('hidden');
+    const box = $('#conn-status');
+    box.classList.remove('hidden');
+    $('#conn-status-icon').textContent = '✕';
+    $('#conn-status-title').textContent = '无法连接到 ' + conn.name;
+    $('#conn-status-detail').textContent = message || '连接失败';
+    const actions = $('#conn-status-actions');
+    actions.innerHTML = '<button class="btn primary" id="st-retry">重试</button>' +
+        '<button class="btn" id="st-edit">编辑连接</button>' +
+        '<button class="btn" id="st-conns">连接列表</button>';
+    $('#st-retry').addEventListener('click', () => connectTo(conn));
+    $('#st-edit').addEventListener('click', () => openConnectionModal(conn));
+    $('#st-conns').addEventListener('click', () => openPanel('connections-panel'));
+}
+
+function disposeTerminal() {
+    if (state.active && state.active.term) {
+        try { state.active.term.dispose(); } catch (e) { /* ignore */ }
+    }
+    const host = $('#terminal');
+    if (host) host.innerHTML = '';
+}
+
+function attachTerminal(info, conn) {
+    disposeTerminal();
+    state.termBuffers.delete(info.id);
+    state.closedSessions.delete(info.id);
+    const host = $('#terminal-host');
+    $('#welcome').classList.add('hidden');
+    $('#conn-status').classList.add('hidden');
+    host.classList.remove('hidden');
+
+    const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: "'JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
+        fontSize: 13,
+        lineHeight: 1.25,
+        scrollback: 3000,
+        theme: TERM_THEME,
+        allowProposedApi: true
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open($('#terminal'));
+    try { fit.fit(); } catch (e) { /* ignore */ }
+
+    state.active = { sessionId: info.id, connection: conn, term, fit, closed: false };
+    state.lastConnection = conn;
+    state.connecting = null;
+
+    term.onData(data => {
+        if (!state.active || state.active.sessionId !== info.id) return;
+        try { window.LshellNative.termInput(info.id, data); } catch (e) { /* ignore */ }
+    });
+    term.onResize(size => {
+        try { window.LshellNative.termResize(info.id, size.cols, size.rows); } catch (e) { /* ignore */ }
+    });
+
+    const buffered = state.termBuffers.get(info.id);
+    if (buffered) {
+        state.termBuffers.delete(info.id);
+        term.write(buffered);
+    }
+    if (state.closedSessions.has(info.id)) {
+        state.closedSessions.delete(info.id);
+        handleSessionClosed(info.id);
+        return;
+    }
+    resizeTerminal();
+    updateConnectionHeader();
+    updateComposerState();
+    updateAiInputState();
+    refreshWelcome();
+    setTimeout(resizeTerminal, 120);
+}
+
+function resizeTerminal() {
+    if (!state.active || !state.active.fit) return;
+    try {
+        state.active.fit.fit();
+    } catch (e) { /* ignore */ }
+}
+
+async function connectTo(conn) {
+    if (!conn) return;
+    closePanels();
+    const previous = state.active;
+    if (previous) {
+        disposeTerminal();
+        state.active = null;
+        try { await call('sessions.close', { sessionId: previous.sessionId }); } catch (e) { /* ignore */ }
+    }
+    state.connecting = conn;
+    state.lastConnection = conn;
+    showConnecting(conn);
+    updateConnectionHeader();
+    updateComposerState();
+    updateAiInputState();
+    try {
+        const info = await call('sessions.open', { connectionId: conn.id, cols: 100, rows: 32 });
+        if (state.connecting !== conn) {
+            // user initiated another connect meanwhile
+            try { await call('sessions.close', { sessionId: info.id }); } catch (e) { /* ignore */ }
+            return;
+        }
+        attachTerminal(info, conn);
+        refreshConnections();
+    } catch (err) {
+        if (state.connecting !== conn) return;
+        state.connecting = null;
+        state.active = null;
+        showConnError(conn, err.message || '连接失败');
+        updateConnectionHeader();
+        updateComposerState();
+        updateAiInputState();
+    }
+}
+
+function handleSessionClosed(sessionId) {
+    if (!state.active || state.active.sessionId !== sessionId) return;
+    const conn = state.active.connection;
+    state.active = null;
+    disposeTerminal();
+    updateConnectionHeader();
+    updateComposerState();
+    updateAiInputState();
+    const box = $('#conn-status');
+    $('#welcome').classList.add('hidden');
+    $('#terminal-host').classList.add('hidden');
+    box.classList.remove('hidden');
+    $('#conn-status-icon').textContent = '⏻';
+    $('#conn-status-title').textContent = '连接已断开';
+    $('#conn-status-detail').textContent = '与 ' + conn.username + '@' + conn.host + ':' + conn.port + ' 的 SSH 会话已断开。';
+    const actions = $('#conn-status-actions');
+    actions.innerHTML = '<button class="btn primary" id="st-reconnect">重连</button>' +
+        '<button class="btn" id="st-conns2">连接列表</button>';
+    $('#st-reconnect').addEventListener('click', () => connectTo(conn));
+    $('#st-conns2').addEventListener('click', () => openPanel('connections-panel'));
+    refreshConnections();
+}
+
+window.__termEvent = function (type, sessionId, text) {
+    if (type === 'data') {
+        if (state.active && state.active.sessionId === sessionId && state.active.term) {
+            state.active.term.write(text);
+        } else if (!state.closedSessions.has(sessionId)) {
+            const prev = state.termBuffers.get(sessionId) || '';
+            if (prev.length < 200000) state.termBuffers.set(sessionId, prev + text);
+        }
+    } else if (type === 'closed') {
+        if (state.active && state.active.sessionId === sessionId) {
+            handleSessionClosed(sessionId);
+        } else {
+            state.closedSessions.add(sessionId);
+        }
+    }
+};
+
+function updateConnectionHeader() {
+    const sub = $('#conn-sub');
+    const conn = state.active ? state.active.connection : (state.connecting || state.lastConnection);
+    if (state.active) {
+        sub.textContent = state.active.connection.name + ' · ' + state.active.connection.username + '@' + state.active.connection.host;
+    } else if (state.connecting) {
+        sub.textContent = state.connecting.name + ' · 连接中…';
+    } else {
+        sub.textContent = 'SSH 智能工作台';
+    }
+}
+
+/* ============================================================================================
+ * Composer + AI ghost completion
+ * ========================================================================================== */
+function updateComposerState() {
+    const live = !!liveSessionId();
+    const input = $('#cmd-input');
+    const send = $('#cmd-send');
+    input.disabled = !live;
+    send.disabled = !live;
+    input.placeholder = live ? '输入命令，Enter 发送到当前终端…' : '请先连接一台服务器…';
+    $('#composer-hint').textContent = live
+        ? 'Enter 发送到当前终端 · 输入停顿后由 AI 补全'
+        : '连接服务器后输入命令，Enter 发送到当前终端';
+    const st = $('#composer-state');
+    if (!live) {
+        st.textContent = '未连接';
+        st.className = 'composer-state';
+    } else if (state.ghost) {
+        st.textContent = '按 Tab 或点击“采纳”接受补全';
+        st.className = 'composer-state active';
+    } else {
+        st.textContent = 'AI 智能补全';
+        st.className = 'composer-state';
+    }
+    if (!live) hideGhost();
+}
+
+function hideGhost() {
+    state.ghost = '';
+    const row = $('#ghost-row');
+    if (row) row.classList.add('hidden');
+}
+
+function showGhost(suggestion) {
+    state.ghost = suggestion || '';
+    const row = $('#ghost-row');
+    if (!state.ghost) {
+        row.classList.add('hidden');
+        updateComposerState();
+        return;
+    }
+    $('#ghost-text').textContent = state.ghost;
+    row.classList.remove('hidden');
+    updateComposerState();
+}
+
+function cancelCompletion() {
+    state.ghostSeq++;
+    if (state.ghostTimer) {
+        clearTimeout(state.ghostTimer);
+        state.ghostTimer = null;
+    }
+    hideGhost();
+}
+
+function onComposerChanged() {
+    cancelCompletion();
+    const input = $('#cmd-input');
+    const value = input.value;
+    updateComposerState();
+    if (!liveSessionId() || !value.trim()) return;
+    const seq = ++state.ghostSeq;
+    state.ghostTimer = setTimeout(() => requestCompletion(seq), 450);
+}
+
+function requestCompletion(seq) {
+    const sessionId = liveSessionId();
+    const input = $('#cmd-input');
+    const value = input.value;
+    if (!sessionId || !value.trim() || seq !== state.ghostSeq) return;
+    if (input.selectionStart !== value.length) return;
+    call('ai.complete', {
+        input: value,
+        cursor: value.length,
+        sessionId,
+        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
+    }).then(resp => {
+        if (seq !== state.ghostSeq || input.value !== value || !liveSessionId()) return;
+        if (input.selectionStart !== input.value.length) return;
+        const suggestion = resp && resp.suggestion ? resp.suggestion : '';
+        if (suggestion) showGhost(suggestion); else hideGhost();
+    }).catch(() => {
+        if (seq === state.ghostSeq) hideGhost();
+    });
+}
+
+function acceptGhost() {
+    if (!state.ghost || !liveSessionId()) return;
+    const input = $('#cmd-input');
+    const suffix = state.ghost;
+    cancelCompletion();
+    input.value = input.value + suffix;
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ignore */ }
+    updateComposerState();
+}
+
+function sendComposerCommand() {
+    const input = $('#cmd-input');
+    const command = input.value;
+    if (!command || !command.trim()) return;
+    const sid = liveSessionId();
+    if (!sid) { toast('没有可用的 SSH 会话，请先连接一台服务器。', 'error'); return; }
+    cancelCompletion();
+    try {
+        window.LshellNative.termInput(sid, command + '\r');
+    } catch (e) {
+        toast('发送命令失败：' + (e.message || e), 'error');
+        return;
+    }
+    const trimmed = command.trim();
+    if (state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
+        state.recentCommands.push(trimmed);
+        if (state.recentCommands.length > 50) state.recentCommands.shift();
+    }
+    input.value = '';
+    updateComposerState();
+}
+
+/* ============================================================================================
+ * Connections UI
+ * ========================================================================================== */
+async function refreshConnections() {
+    try {
+        state.connections = await call('connections.list', {});
+    } catch (err) {
+        toast('读取连接列表失败：' + err.message, 'error');
+    }
+    renderConnections();
+    refreshWelcome();
+}
+
+function connCardHtml(c, compact) {
+    const active = state.active && state.active.connection && state.active.connection.id === c.id;
+    const group = c.group && c.group !== '默认' ? '<span class="badge">' + esc(c.group) + '</span>' : '';
+    const actions = compact ? '' :
+        '<div class="conn-actions">' +
+        '<button class="mini-btn" data-act="edit" data-id="' + esc(c.id) + '">编辑</button>' +
+        '<button class="mini-btn danger" data-act="delete" data-id="' + esc(c.id) + '">删除</button>' +
+        '</div>';
+    return '<div class="conn-card' + (active ? ' active' : '') + '" data-conn="' + esc(c.id) + '">' +
+        '<div class="conn-ico">›_</div>' +
+        '<div class="conn-main"><div class="conn-name">' + esc(c.name) + group + '</div>' +
+        '<div class="conn-target">' + esc(c.username + '@' + c.host + ':' + c.port) + '</div></div>' +
+        actions + '</div>';
+}
+
+function bindConnCards(container) {
+    if (!container) return;
+    container.querySelectorAll('[data-act]').forEach(btn => {
+        btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const c = state.connections.find(x => x.id === btn.dataset.id);
+            if (!c) return;
+            if (btn.dataset.act === 'edit') openConnectionModal(c);
+            else if (btn.dataset.act === 'delete') deleteConnection(c);
+        });
+    });
+    container.querySelectorAll('.conn-card').forEach(card => {
+        card.addEventListener('click', () => {
+            const c = state.connections.find(x => x.id === card.dataset.conn);
+            if (c) connectTo(c);
+        });
+    });
+}
+
+function renderConnections() {
+    const panelList = $('#connections-list');
+    const welcomeConns = $('#welcome-conns');
+    if (!state.connections.length) {
+        const empty = '<div class="panel-empty"><div class="big">›_</div>还没有 SSH 连接<br>点击右上角“新建”添加第一台服务器</div>';
+        panelList.innerHTML = empty;
+        welcomeConns.innerHTML = '';
+        return;
+    }
+    panelList.innerHTML = state.connections.map(c => connCardHtml(c, false)).join('');
+    bindConnCards(panelList);
+    welcomeConns.innerHTML = state.connections.slice(0, 4).map(c => connCardHtml(c, true)).join('');
+    bindConnCards(welcomeConns);
+}
+
+function refreshWelcome() {
+    if (state.active || state.connecting) return;
+    const statusVisible = !$('#conn-status').classList.contains('hidden');
+    if (!statusVisible) $('#welcome').classList.remove('hidden');
+}
+
+function openConnectionModal(existing) {
+    const editing = !!existing;
+    const e = existing || {};
+    const authType = e.authType || 'PASSWORD';
+    const policy = e.hostKeyPolicy || 'ACCEPT_NEW';
+    const html =
+        '<div class="modal-head"><div class="modal-title">' + (editing ? '编辑连接' : '新建连接') + '</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-error" id="conn-error"></div>' +
+        '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">连接名称 *</label><input class="form-input" id="cf-name" placeholder="例如：生产环境 Web" value="' + esc(e.name || '') + '"></div>' +
+        '<div class="form-group" style="max-width:110px"><label class="form-label">端口</label><input class="form-input" id="cf-port" type="number" inputmode="numeric" placeholder="22" value="' + esc(editing ? e.port : '') + '"></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label">主机地址 *</label><input class="form-input" id="cf-host" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="例如：192.168.1.10 或 example.com" value="' + esc(e.host || '') + '"></div>' +
+        '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">用户名 *</label><input class="form-input" id="cf-user" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="远程登录用户名" value="' + esc(e.username || '') + '"></div>' +
+        '<div class="form-group"><label class="form-label">认证方式</label><select class="form-select" id="cf-auth">' +
+        '<option value="PASSWORD"' + (authType === 'PASSWORD' ? ' selected' : '') + '>密码认证</option>' +
+        '<option value="PRIVATE_KEY"' + (authType === 'PRIVATE_KEY' ? ' selected' : '') + '>私钥认证</option>' +
+        '</select></div></div>' +
+        '<div class="form-group" id="cf-pass-group"><label class="form-label">密码' + (editing && e.hasPassword ? '（留空保持不变）' : ' *') + '</label>' +
+        '<input class="form-input" id="cf-pass" type="password" autocomplete="new-password" placeholder="' + (editing && e.hasPassword ? '已保存密码，留空保持不变' : 'SSH 登录密码') + '">' +
+        (editing && e.hasPassword ? '<label class="form-check"><input type="checkbox" id="cf-clear-pass">清除已保存的密码</label>' : '') +
+        '</div>' +
+        '<div id="cf-key-group"' + (authType === 'PRIVATE_KEY' ? '' : ' style="display:none"') + '>' +
+        '<div class="form-group"><label class="form-label">私钥文件路径 *</label><input class="form-input" id="cf-keypath" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="例如：/sdcard/Download/id_ed25519" value="' + esc(e.privateKeyPath || '') + '"></div>' +
+        '<div class="form-group"><label class="form-label">私钥口令（可选）</label><input class="form-input" id="cf-passphrase" type="password" placeholder="' + (editing && e.hasPassphrase ? '已保存口令，留空保持不变' : '没有可留空') + '"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">主机密钥策略</label><select class="form-select" id="cf-policy">' +
+        '<option value="ACCEPT_NEW"' + (policy === 'ACCEPT_NEW' ? ' selected' : '') + '>首次信任（自动保存）</option>' +
+        '<option value="STRICT"' + (policy === 'STRICT' ? ' selected' : '') + '>严格校验</option></select></div>' +
+        '<div class="form-group"><label class="form-label">分组（可选）</label><input class="form-input" id="cf-group" placeholder="默认" value="' + esc(e.group && e.group !== '默认' ? e.group : '') + '"></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label">备注（可选）</label><input class="form-input" id="cf-desc" placeholder="备注信息" value="' + esc(e.description || '') + '"></div>' +
+        '<div class="form-hint">主机密钥默认采用“首次信任”并记录在本机 known_hosts；如服务器密钥变化将拒绝连接。</div>' +
+        '</div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" id="cf-save">' + (editing ? '保存修改' : '保存并连接') + '</button></div>';
+
+    openModal(html, root => {
+        const authSel = $('#cf-auth');
+        authSel.addEventListener('change', () => {
+            const isKey = authSel.value === 'PRIVATE_KEY';
+            $('#cf-key-group').style.display = isKey ? '' : 'none';
+            $('#cf-pass-group').style.display = isKey ? 'none' : '';
+        });
+        $('#cf-save').addEventListener('click', async () => {
+            const errBox = $('#conn-error');
+            errBox.textContent = '';
+            const name = $('#cf-name').value.trim();
+            const host = $('#cf-host').value.trim();
+            const user = $('#cf-user').value.trim();
+            const portText = $('#cf-port').value.trim();
+            let port = 22;
+            if (portText !== '') {
+                if (!/^\d+$/.test(portText)) { errBox.textContent = '端口号必须是 1-65535 之间的数字。'; return; }
+                port = parseInt(portText, 10);
+                if (port < 1 || port > 65535) { errBox.textContent = '端口号必须在 1-65535 之间。'; return; }
+            }
+            if (!name) { errBox.textContent = '连接名称不能为空。'; return; }
+            if (!host) { errBox.textContent = '主机地址不能为空。'; return; }
+            if (!user) { errBox.textContent = '用户名不能为空。'; return; }
+            const authTypeVal = authSel.value;
+            const passEl = $('#cf-pass');
+            const typedPass = passEl ? passEl.value : '';
+            const clearPass = $('#cf-clear-pass') && $('#cf-clear-pass').checked;
+            let password = null;
+            if (authTypeVal === 'PASSWORD') {
+                if (clearPass) password = '';
+                else if (typedPass) password = typedPass;
+                else if (!editing) { errBox.textContent = '密码认证需要填写密码。'; return; }
+            }
+            const typedPhrase = $('#cf-passphrase') ? $('#cf-passphrase').value : '';
+            const passphrase = authTypeVal === 'PRIVATE_KEY' ? (typedPhrase ? typedPhrase : null) : null;
+            const keyPath = authTypeVal === 'PRIVATE_KEY' ? $('#cf-keypath').value.trim() : null;
+            if (authTypeVal === 'PRIVATE_KEY' && !keyPath) { errBox.textContent = '私钥认证需要填写私钥文件路径。'; return; }
+            const payload = {
+                name, host, port, username: user, authType: authTypeVal,
+                password, privateKeyPath: keyPath, passphrase,
+                hostKeyPolicy: $('#cf-policy').value,
+                group: $('#cf-group').value.trim(),
+                description: $('#cf-desc').value.trim()
+            };
+            const btn = $('#cf-save');
+            btn.disabled = true;
+            try {
+                let saved;
+                if (editing) saved = await call('connections.update', Object.assign({ id: existing.id }, payload));
+                else saved = await call('connections.create', payload);
+                closeModal();
+                await refreshConnections();
+                toast(editing ? '连接已保存' : '连接已创建', 'success');
+                if (!editing) connectTo(saved);
+            } catch (err) {
+                errBox.textContent = err.message || '保存失败';
+                btn.disabled = false;
+            }
+        });
+    });
+}
+
+async function deleteConnection(conn) {
+    const ok = await confirmDialog('删除连接', '确定要删除连接「' + conn.name + '」吗？该操作不会影响远程服务器。', '删除', true);
+    if (!ok) return;
+    try {
+        await call('connections.delete', { id: conn.id });
+        toast('连接已删除', 'success');
+        if (state.active && state.active.connection.id === conn.id) {
+            const sid = state.active.sessionId;
+            state.active = null;
+            disposeTerminal();
+            try { await call('sessions.close', { sessionId: sid }); } catch (e) { /* ignore */ }
+            showWelcome();
+            updateConnectionHeader();
+            updateComposerState();
+            updateAiInputState();
+        }
+        await refreshConnections();
+    } catch (err) {
+        toast(err.message || '删除失败', 'error');
+    }
+}
+
+/* ============================================================================================
+ * Providers & routing settings
+ * ========================================================================================== */
+const PROTOCOL_LABELS = { OPENAI: 'OpenAI 兼容', ANTHROPIC: 'Anthropic' };
+const PROVIDER_PRESETS = [
+    { label: '自定义 / 其他', protocol: 'OPENAI', url: '' },
+    { label: 'OpenAI', protocol: 'OPENAI', url: 'https://api.openai.com/v1' },
+    { label: 'DeepSeek 深度求索', protocol: 'OPENAI', url: 'https://api.deepseek.com/v1' },
+    { label: 'Anthropic Claude', protocol: 'ANTHROPIC', url: 'https://api.anthropic.com' },
+    { label: 'Ollama 本地模型', protocol: 'OPENAI', url: 'http://localhost:11434/v1' },
+    { label: 'OpenRouter', protocol: 'OPENAI', url: 'https://openrouter.ai/api/v1' },
+    { label: '通义千问 DashScope', protocol: 'OPENAI', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+    { label: '智谱 GLM', protocol: 'OPENAI', url: 'https://open.bigmodel.cn/api/paas/v4' },
+    { label: 'Moonshot Kimi', protocol: 'OPENAI', url: 'https://api.moonshot.cn/v1' }
+];
+
+async function refreshProviders() {
+    try {
+        state.providers = await call('providers.list', {});
+    } catch (err) {
+        toast('读取供应商失败：' + err.message, 'error');
+    }
+}
+
+async function refreshRouting() {
+    try {
+        state.routing = await call('providers.routing', {});
+    } catch (err) {
+        toast('读取路由设置失败：' + err.message, 'error');
+    }
+    updateAiModelLabel();
+    updateAiInputState();
+}
+
+async function refreshProvidersAndRouting() {
+    await refreshProviders();
+    await refreshRouting();
+    if (openPanelId === 'settings-panel') renderSettings();
+}
+
+function updateAiModelLabel() {
+    const el = $('#ai-model-label');
+    const chat = state.routing && state.routing.chat ? state.routing.chat : { providerId: '', model: '' };
+    const provider = state.providers.find(p => p.id === chat.providerId);
+    const configured = !!(provider && chat.model && chat.model.trim());
+    el.textContent = configured ? (provider.name + ' · ' + chat.model) : '未配置模型';
+    const banner = $('#ai-banner');
+    if (banner) banner.classList.toggle('hidden', configured);
+}
+
+function renderSettings() {
+    const body = $('#settings-body');
+    $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === state.settingsTab));
+    if (state.settingsTab === 'providers') renderProvidersTab(body);
+    else renderRoutingTab(body);
+}
+
+function renderProvidersTab(body) {
+    let html = '<button class="btn primary block" id="pv-add" style="margin-bottom:12px">＋ 添加供应商</button>';
+    if (!state.providers.length) {
+        html += '<div class="panel-empty"><div class="big">✦</div>还没有模型供应商<br>添加 DeepSeek、OpenAI、Anthropic、Ollama 或其他兼容接口的服务后，可在路由设置中选择模型。</div>';
+    } else {
+        html += state.providers.map(p => {
+            const keyBadge = p.hasApiKey
+                ? '<span class="badge" style="background:rgba(52,211,153,.14);color:#6ee7b7">已保存 Key</span>'
+                : '<span class="badge" style="background:rgba(251,191,36,.14);color:#fbbf24">未设置 Key</span>';
+            return '<div class="provider-card" data-pid="' + esc(p.id) + '">' +
+                '<div class="provider-head"><span class="provider-name">' + esc(p.name) + '</span>' +
+                '<span class="badge">' + esc(PROTOCOL_LABELS[p.protocol] || p.protocol) + '</span>' + keyBadge + '</div>' +
+                '<div class="provider-url">' + esc(p.baseUrl) + '</div>' +
+                '<div class="provider-meta">默认模型：' + esc(p.defaultModel || '未设置') + ' · 共 ' + (p.models ? p.models.length : 0) + ' 个模型</div>' +
+                '<div class="provider-actions">' +
+                '<button class="mini-btn" data-pact="test" data-id="' + esc(p.id) + '">测试</button>' +
+                '<button class="mini-btn" data-pact="edit" data-id="' + esc(p.id) + '">编辑</button>' +
+                '<button class="mini-btn danger" data-pact="delete" data-id="' + esc(p.id) + '">删除</button>' +
+                '</div></div>';
+        }).join('');
+    }
+    html += '<div class="settings-note">API Key 与连接密码均使用 AES-256-GCM 加密保存在本机应用中。</div>';
+    body.innerHTML = html;
+    $('#pv-add').addEventListener('click', () => openProviderModal(null));
+    body.querySelectorAll('[data-pact]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const p = state.providers.find(x => x.id === btn.dataset.id);
+            if (!p) return;
+            const act = btn.dataset.pact;
+            if (act === 'edit') openProviderModal(p);
+            else if (act === 'delete') deleteProvider(p);
+            else if (act === 'test') {
+                btn.disabled = true;
+                toast('正在测试「' + p.name + '」…');
+                try {
+                    const r = await call('providers.test', { providerId: p.id });
+                    toast(r.message + '（' + r.latencyMs + ' ms）', 'success');
+                } catch (err) {
+                    toast(err.message || '测试失败', 'error');
+                }
+                btn.disabled = false;
+            }
+        });
+    });
+}
+
+function openProviderModal(existing) {
+    const editing = !!existing;
+    const e = existing || {};
+    const protocol = e.protocol || 'OPENAI';
+    const presetOptions = PROVIDER_PRESETS.map((p, i) => '<option value="' + i + '">' + esc(p.label) + '</option>').join('');
+    const modelsText = (e.models || []).join('\n');
+    const html =
+        '<div class="modal-head"><div class="modal-title">' + (editing ? '编辑模型供应商' : '添加模型供应商') + '</div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body">' +
+        '<div class="form-error" id="pv-error"></div>' +
+        '<div class="form-group"><label class="form-label">快速预设</label><select class="form-select" id="pv-preset">' + presetOptions + '</select></div>' +
+        '<div class="form-group"><label class="form-label">供应商名称 *</label><input class="form-input" id="pv-name" placeholder="例如：DeepSeek / 公司内部网关" value="' + esc(e.name || '') + '"></div>' +
+        '<div class="form-group"><label class="form-label">接口协议</label><select class="form-select" id="pv-protocol">' +
+        '<option value="OPENAI"' + (protocol === 'OPENAI' ? ' selected' : '') + '>OpenAI 兼容接口 (/chat/completions)</option>' +
+        '<option value="ANTHROPIC"' + (protocol === 'ANTHROPIC' ? ' selected' : '') + '>Anthropic Messages API (/messages)</option></select></div>' +
+        '<div class="form-group"><label class="form-label">Base URL *</label><input class="form-input" id="pv-base" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="例如：https://api.deepseek.com/v1" value="' + esc(e.baseUrl || '') + '"></div>' +
+        '<div class="form-group"><label class="form-label">API Key</label><input class="form-input" id="pv-key" type="password" autocomplete="new-password" placeholder="' + (editing && e.hasApiKey ? '已保存 API Key，留空保持不变' : 'sk-…（本地模型可留空）') + '">' +
+        '<div class="form-hint">API Key 将使用 AES-256-GCM 加密后保存在本机。</div>' +
+        (editing && e.hasApiKey ? '<label class="form-check"><input type="checkbox" id="pv-clear-key">清除已保存的 API Key</label>' : '') +
+        '</div>' +
+        '<div class="form-group"><label class="form-label">模型列表（每行一个，也可用逗号分隔）</label><textarea class="form-textarea" id="pv-models" placeholder="可留空，点击“获取模型”自动填充">' + esc(modelsText) + '</textarea></div>' +
+        '<div class="form-group"><label class="form-label">默认模型</label><input class="form-input" id="pv-default" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="留空默认使用第一个模型" value="' + esc(e.defaultModel || '') + '"></div>' +
+        '<div class="form-hint">“测试连接”和“获取模型”会先保存当前供应商配置。</div>' +
+        '</div>' +
+        '<div class="modal-foot"><div class="modal-status" id="pv-status"></div>' +
+        '<button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn" id="pv-test">测试连接</button>' +
+        '<button class="btn" id="pv-discover">获取模型</button>' +
+        '<button class="btn primary" id="pv-save">' + (editing ? '保存修改' : '保存供应商') + '</button></div>';
+
+    openModal(html, root => {
+        let currentId = editing ? existing.id : null;
+        let hasKey = !!(editing && existing.hasApiKey);
+        let busy = false;
+
+        const setStatus = (text, cls) => {
+            const el = $('#pv-status');
+            el.textContent = text || '';
+            el.className = 'modal-status' + (cls ? ' ' + cls : '');
+        };
+        const parseModels = text => {
+            const out = [];
+            String(text || '').split(/[\n,，]+/).forEach(m => {
+                const t = m.trim();
+                if (t && !out.includes(t)) out.push(t);
+            });
+            return out;
+        };
+        const setBusy = b => {
+            busy = b;
+            ['#pv-test', '#pv-discover', '#pv-save'].forEach(sel => { const el = $(sel); if (el) el.disabled = b; });
+        };
+        const buildPayload = () => {
+            const models = parseModels($('#pv-models').value);
+            const defaultModel = $('#pv-default').value.trim() || null;
+            let apiKey;
+            const clearEl = $('#pv-clear-key');
+            const typed = $('#pv-key').value;
+            if (clearEl && clearEl.checked) apiKey = '';
+            else if (typed) apiKey = typed;
+            else apiKey = null;
+            return {
+                name: $('#pv-name').value,
+                protocol: $('#pv-protocol').value,
+                baseUrl: $('#pv-base').value,
+                apiKey,
+                models,
+                defaultModel
+            };
+        };
+        const reflectSaved = saved => {
+            currentId = saved.id;
+            hasKey = !!saved.hasApiKey;
+            $('#pv-name').value = saved.name || '';
+            $('#pv-protocol').value = saved.protocol || 'OPENAI';
+            $('#pv-base').value = saved.baseUrl || '';
+            $('#pv-models').value = (saved.models || []).join('\n');
+            if (!$('#pv-default').value.trim() || !(saved.models || []).includes($('#pv-default').value.trim())) {
+                $('#pv-default').value = saved.defaultModel || '';
+            }
+            $('#pv-key').value = '';
+            $('#pv-key').placeholder = hasKey ? '已保存 API Key，留空保持不变' : 'sk-…（本地模型可留空）';
+            let clearEl = $('#pv-clear-key');
+            if (hasKey && !clearEl) {
+                const label = document.createElement('label');
+                label.className = 'form-check';
+                label.innerHTML = '<input type="checkbox" id="pv-clear-key">清除已保存的 API Key';
+                $('#pv-key').parentNode.appendChild(label);
+                clearEl = $('#pv-clear-key');
+            }
+            if (clearEl) clearEl.checked = false;
+        };
+        const saveProvider = async () => {
+            const errBox = $('#pv-error');
+            errBox.textContent = '';
+            const payload = buildPayload();
+            if (!payload.name || !payload.name.trim()) { errBox.textContent = '供应商名称不能为空。'; throw new Error('供应商名称不能为空。'); }
+            if (!payload.baseUrl || !payload.baseUrl.trim()) { errBox.textContent = 'Base URL 不能为空。'; throw new Error('Base URL 不能为空。'); }
+            const saved = currentId
+                ? await call('providers.update', Object.assign({ id: currentId }, payload))
+                : await call('providers.create', payload);
+            reflectSaved(saved);
+            return saved;
+        };
+
+        $('#pv-preset').addEventListener('change', () => {
+            const idx = parseInt($('#pv-preset').value, 10);
+            const preset = PROVIDER_PRESETS[idx];
+            if (!preset || idx === 0) return;
+            $('#pv-protocol').value = preset.protocol;
+            $('#pv-base').value = preset.url;
+            if (!$('#pv-name').value.trim()) $('#pv-name').value = preset.label;
+        });
+
+        $('#pv-save').addEventListener('click', async () => {
+            if (busy) return;
+            setBusy(true);
+            setStatus('正在保存…', '');
+            try {
+                await saveProvider();
+                await refreshProvidersAndRouting();
+                closeModal();
+                toast('供应商已保存', 'success');
+            } catch (err) {
+                $('#pv-error').textContent = err.message || '保存失败';
+                setStatus('', '');
+                setBusy(false);
+            }
+        });
+
+        $('#pv-test').addEventListener('click', async () => {
+            if (busy) return;
+            setBusy(true);
+            $('#pv-error').textContent = '';
+            setStatus('正在保存并测试连接…', '');
+            try {
+                const saved = await saveProvider();
+                await refreshProvidersAndRouting();
+                const res = await call('providers.test', { providerId: saved.id });
+                setStatus(res.message + '（' + res.latencyMs + ' ms）', 'ok');
+                toast(res.message, 'success');
+            } catch (err) {
+                $('#pv-error').textContent = err.message || '测试失败';
+                setStatus('测试失败', 'err');
+            } finally {
+                setBusy(false);
+            }
+        });
+
+        $('#pv-discover').addEventListener('click', async () => {
+            if (busy) return;
+            setBusy(true);
+            $('#pv-error').textContent = '';
+            setStatus('正在保存并获取模型列表…', '');
+            try {
+                const saved = await saveProvider();
+                const res = await call('providers.discoverModels', { providerId: saved.id });
+                $('#pv-models').value = (res.models || []).join('\n');
+                if (!$('#pv-default').value.trim() && res.models && res.models.length) {
+                    $('#pv-default').value = res.models[0];
+                }
+                setStatus(res.message || '模型列表已更新', 'ok');
+                await refreshProvidersAndRouting();
+                toast(res.message || '模型列表已更新', 'success');
+            } catch (err) {
+                $('#pv-error').textContent = err.message || '获取模型失败';
+                setStatus('获取模型失败', 'err');
+            } finally {
+                setBusy(false);
+            }
+        });
+    });
+}
+
+async function deleteProvider(provider) {
+    const ok = await confirmDialog('删除供应商',
+        '确定要删除供应商「' + provider.name + '」吗？引用它的对话/补全路由也会被清空。', '删除', true);
+    if (!ok) return;
+    try {
+        await call('providers.delete', { id: provider.id });
+        toast('供应商已删除', 'success');
+        await refreshProvidersAndRouting();
+    } catch (err) {
+        toast(err.message || '删除失败', 'error');
+    }
+}
+
+function renderRoutingTab(body) {
+    const providers = state.providers;
+    const chat = state.routing.chat || { providerId: '', model: '' };
+    const completion = state.routing.completion || { providerId: '', model: '' };
+    if (!providers.length) {
+        body.innerHTML = '<div class="panel-empty"><div class="big">⇄</div>请先在“模型供应商”中添加供应商，再配置对话与补全模型路由。</div>';
+        return;
+    }
+    let chatProviderId = chat.providerId;
+    let chatModel = chat.model || '';
+    if (!providers.find(p => p.id === chatProviderId)) {
+        chatProviderId = providers[0].id;
+        chatModel = providers[0].defaultModel || (providers[0].models && providers[0].models[0]) || '';
+    }
+    const compProviderId = providers.find(p => p.id === completion.providerId) ? completion.providerId : '';
+    const compModel = compProviderId ? (completion.model || '') : '';
+
+    const providerOptions = (selectedId, includeFollow) => {
+        let html = includeFollow ? '<option value="">跟随对话模型（默认）</option>' : '';
+        html += providers.map(p => '<option value="' + esc(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>' +
+            esc(p.name) + ' · ' + esc(PROTOCOL_LABELS[p.protocol] || p.protocol) + '</option>').join('');
+        return html;
+    };
+    body.innerHTML =
+        '<div class="route-card">' +
+        '<div class="route-title">对话模型</div>' +
+        '<div class="route-desc">右侧 AI 助手使用该模型理解问题、规划步骤并解释命令输出。</div>' +
+        '<div class="form-group"><label class="form-label">供应商</label><select class="form-select" id="rt-chat-provider">' + providerOptions(chatProviderId, false) + '</select></div>' +
+        '<div class="form-group"><label class="form-label">模型</label><input class="form-input" id="rt-chat-model" list="rt-chat-models" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入或选择模型名称" value="' + esc(chatModel) + '">' +
+        '<datalist id="rt-chat-models"></datalist></div></div>' +
+        '<div class="route-card">' +
+        '<div class="route-title">命令补全模型</div>' +
+        '<div class="route-desc">底部命令输入框在停顿后请求行内后缀建议。可选择更快的轻量模型，留空则跟随对话模型。</div>' +
+        '<div class="form-group"><label class="form-label">供应商</label><select class="form-select" id="rt-comp-provider">' + providerOptions(compProviderId, true) + '</select></div>' +
+        '<div class="form-group"><label class="form-label">模型</label><input class="form-input" id="rt-comp-model" list="rt-comp-models" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入或选择模型名称" value="' + esc(compModel) + '">' +
+        '<datalist id="rt-comp-models"></datalist></div></div>' +
+        '<div class="form-error" id="rt-error"></div>' +
+        '<div class="settings-foot"><button class="btn primary" id="rt-save">保存路由设置</button></div>' +
+        '<div class="settings-note">配置文件位置：应用私有目录下的 lshell.json（或桌面端 ~/.lshell 目录）。</div>';
+
+    const fillDatalist = (providerId, datalistId) => {
+        const p = providers.find(x => x.id === providerId);
+        const dl = document.getElementById(datalistId);
+        dl.innerHTML = (p && p.models ? p.models : []).map(m => '<option value="' + esc(m) + '"></option>').join('');
+    };
+    fillDatalist(chatProviderId, 'rt-chat-models');
+    fillDatalist(compProviderId, 'rt-comp-models');
+
+    $('#rt-chat-provider').addEventListener('change', e => {
+        const p = providers.find(x => x.id === e.target.value);
+        fillDatalist(e.target.value, 'rt-chat-models');
+        if (p) $('#rt-chat-model').value = p.defaultModel || (p.models && p.models[0]) || '';
+    });
+    $('#rt-comp-provider').addEventListener('change', e => {
+        fillDatalist(e.target.value, 'rt-comp-models');
+        const p = providers.find(x => x.id === e.target.value);
+        if (p && !$('#rt-comp-model').value.trim()) $('#rt-comp-model').value = p.defaultModel || (p.models && p.models[0]) || '';
+    });
+    $('#rt-save').addEventListener('click', async () => {
+        const errBox = $('#rt-error');
+        errBox.textContent = '';
+        const cp = $('#rt-chat-provider').value;
+        const cm = $('#rt-chat-model').value.trim();
+        const compP = $('#rt-comp-provider').value;
+        const compM = $('#rt-comp-model').value.trim();
+        if (!cp || !cm) { errBox.textContent = '请为对话模型选择供应商并填写模型名称。'; return; }
+        const payload = {
+            chat: { providerId: cp, model: cm },
+            completion: (compP && compM) ? { providerId: compP, model: compM } : { providerId: '', model: '' }
+        };
+        const btn = $('#rt-save');
+        btn.disabled = true;
+        try {
+            state.routing = await call('providers.updateRouting', payload);
+            await refreshProvidersAndRouting();
+            updateAiModelLabel();
+            toast('路由设置已保存', 'success');
+            renderSettings();
+        } catch (err) {
+            errBox.textContent = err.message || '保存失败';
+            btn.disabled = false;
+        }
+    });
+}
+
+/* ============================================================================================
+ * Markdown rendering (safe: escape first, then format)
+ * ========================================================================================== */
+function renderInlineMd(text) {
+    let s = esc(text);
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    return s;
+}
+
+function renderMarkdown(md) {
+    const source = String(md == null ? '' : md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!source.trim()) return '';
+    const codeBlocks = [];
+    const withPlaceholders = source.replace(/```[^\n]*\n?([\s\S]*?)```/g, (m, code) => {
+        codeBlocks.push(code.replace(/\n$/, ''));
+        return '\n\u0000CODE' + (codeBlocks.length - 1) + '\u0000\n';
+    });
+    const lines = withPlaceholders.split('\n');
+    let html = '';
+    let i = 0;
+    const isTableSep = line => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    const splitRow = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    while (i < lines.length) {
+        const line = lines[i];
+        const ph = line.match(/^\u0000CODE(\d+)\u0000$/);
+        if (ph) {
+            html += '<pre><code>' + esc(codeBlocks[parseInt(ph[1], 10)]) + '</code></pre>';
+            i++;
+            continue;
+        }
+        if (!line.trim()) { i++; continue; }
+        const heading = line.match(/^(#{1,4})\s+(.*)$/);
+        if (heading) {
+            const level = heading[1].length;
+            html += '<h' + level + '>' + renderInlineMd(heading[2]) + '</h' + level + '>';
+            i++;
+            continue;
+        }
+        if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+            const headers = splitRow(line);
+            i += 2;
+            let rows = '';
+            while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+                const cells = splitRow(lines[i]);
+                rows += '<tr>' + headers.map((_, ci) => '<td>' + renderInlineMd(cells[ci] || '') + '</td>').join('') + '</tr>';
+                i++;
+            }
+            html += '<table><thead><tr>' + headers.map(h => '<th>' + renderInlineMd(h) + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table>';
+            continue;
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+            let items = '';
+            while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+                items += '<li>' + renderInlineMd(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>';
+                i++;
+            }
+            html += '<ul>' + items + '</ul>';
+            continue;
+        }
+        if (/^\s*\d+\.\s+/.test(line)) {
+            let items = '';
+            while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+                items += '<li>' + renderInlineMd(lines[i].replace(/^\s*\d+\.\s+/, '')) + '</li>';
+                i++;
+            }
+            html += '<ol>' + items + '</ol>';
+            continue;
+        }
+        if (/^\s*>\s?/.test(line)) {
+            let quote = '';
+            while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                quote += (quote ? '<br>' : '') + renderInlineMd(lines[i].replace(/^\s*>\s?/, ''));
+                i++;
+            }
+            html += '<blockquote>' + quote + '</blockquote>';
+            continue;
+        }
+        let para = [];
+        while (i < lines.length && lines[i].trim() && !/^(#{1,4})\s+/.test(lines[i]) &&
+            !/^\s*[-*+]\s+/.test(lines[i]) && !/^\s*\d+\.\s+/.test(lines[i]) &&
+            !/^\u0000CODE\d+\u0000$/.test(lines[i]) && !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+            para.push(renderInlineMd(lines[i]));
+            i++;
+        }
+        html += '<p>' + para.join('<br>') + '</p>';
+    }
+    return html;
+}
+
+/* ============================================================================================
+ * AI chat panel
+ * ========================================================================================== */
+function aiLocked() {
+    return ai.requestInFlight || ai.awaitingApproval || ai.executingTool;
+}
+
+function updateAiBusyIndicator() {
+    const busy = aiLocked();
+    const dot = $('#ai-busy-dot');
+    if (dot) dot.classList.toggle('hidden', !busy);
+}
+
+function updateAiInputState() {
+    const hasSession = !!liveSessionId();
+    const locked = aiLocked();
+    const input = $('#ai-input');
+    const send = $('#ai-send');
+    input.disabled = !hasSession;
+    input.placeholder = hasSession ? '向 AI 提问，例如：检查磁盘使用情况…' : '请先连接一台服务器，再向 AI 助手提问';
+    send.disabled = !hasSession || locked;
+    const hint = $('#ai-hint');
+    hint.className = 'ai-hint';
+    if (!hasSession) {
+        hint.textContent = '连接服务器后即可与 AI 助手对话';
+    } else if (ai.awaitingApproval) {
+        hint.textContent = '请先批准或拒绝上方命令';
+        hint.classList.add('warn');
+    } else if (ai.executingTool) {
+        hint.textContent = '正在执行命令…';
+        hint.classList.add('warn');
+    } else if (ai.requestInFlight) {
+        hint.textContent = 'AI 正在思考…';
+        hint.classList.add('busy');
+    } else {
+        hint.textContent = 'Enter 发送 · Shift+Enter 换行';
+    }
+    updateAiBusyIndicator();
+}
+
+function scrollAiToBottom() {
+    const box = $('#ai-messages');
+    if (box) box.scrollTop = box.scrollHeight;
+}
+
+const AI_SUGGESTIONS = [
+    '查看磁盘使用情况和占用最大的目录',
+    '检查系统负载、内存和资源占用最高的进程',
+    '查看最近登录记录和失败的登录尝试'
+];
+
+function aiEmptyHtml() {
+    return '<div class="ai-empty">' +
+        '<div class="ai-empty-ico">✦</div>' +
+        '<h2>今天想做点什么？</h2>' +
+        '<p>AI 会结合当前终端的最近输出给出建议。涉及执行的命令必须由你批准后才会运行。</p>' +
+        AI_SUGGESTIONS.map(s => '<button class="suggest-chip" data-suggest="' + esc(s) + '"><span class="arrow">→</span><span>' + esc(s) + '</span></button>').join('') +
+        '<button class="btn" id="ai-empty-config">配置 AI 模型</button>' +
+        '</div>';
+}
+
+function toolCardHtml(entry, ti) {
+    const tool = entry.tools[ti];
+    const c = tool.call;
+    let badgeHtml;
+    if (tool.status === 'pending') badgeHtml = '<span class="tool-badge pending">等待批准</span>';
+    else if (tool.status === 'executing') badgeHtml = '<span class="tool-badge executing">正在执行…</span>';
+    else if (tool.status === 'rejected') badgeHtml = '<span class="tool-badge rejected">已拒绝</span>';
+    else {
+        const r = tool.result;
+        if (tool.error) {
+            if (r && r.timedOut) badgeHtml = '<span class="tool-badge fail">执行超时 · ' + fmtTime(r.durationMs) + '</span>';
+            else if (r) badgeHtml = '<span class="tool-badge fail">执行失败 · exit ' + r.exitCode + ' · ' + fmtTime(r.durationMs) + '</span>';
+            else badgeHtml = '<span class="tool-badge fail">执行失败</span>';
+        } else {
+            badgeHtml = '<span class="tool-badge done">已执行 · exit 0 · ' + fmtTime(r ? r.durationMs : 0) + '</span>';
+        }
+    }
+    let actions = '';
+    if (tool.status === 'pending') {
+        actions = '<div class="tool-actions">' +
+            '<button class="btn danger small" data-texec="0" data-e="' + entry._idx + '" data-t="' + ti + '">拒绝</button>' +
+            '<button class="btn success small" data-texec="1" data-e="' + entry._idx + '" data-t="' + ti + '">执行</button>' +
+            '</div>';
+    }
+    let resultHtml = '';
+    if (tool.status === 'done') {
+        if (tool.result) {
+            const r = tool.result;
+            const failed = tool.error;
+            let note = '';
+            if (r.timedOut) note = '命令执行超时，已终止。';
+            else if (r.truncated) note = '输出过长，已截断（AI 收到的内容与界面一致）。';
+            let output = r.output || '';
+            if (output.length > 3000) output = output.substring(0, 3000) + '\n…[界面仅显示前 3000 个字符，完整结果已提供给 AI]';
+            if (!output.trim()) output = '（无输出）';
+            resultHtml = '<div class="tool-result' + (failed ? ' error' : '') + '">' +
+                (note ? '<div class="tool-note' + (failed ? ' error' : '') + '">' + esc(note) + '</div>' : '') +
+                '<pre class="tool-output' + (failed ? ' error' : '') + '">' + esc(output.trimEnd()) + '</pre></div>';
+        } else {
+            resultHtml = '<div class="tool-result error"><div class="tool-note error">' + esc(tool.resultMessage || '执行失败') + '</div></div>';
+        }
+    }
+    return '<div class="tool-card">' +
+        '<div class="tool-head"><span class="tool-title">› 请求执行命令</span>' + badgeHtml + '</div>' +
+        '<div class="tool-cmd">$ ' + esc(c.command) + '</div>' +
+        (c.explanation ? '<div class="tool-explain">' + esc(c.explanation) + '</div>' : '') +
+        actions + resultHtml + '</div>';
+}
+
+function renderAi() {
+    const box = $('#ai-messages');
+    if (!ai.entries.length) {
+        box.innerHTML = aiEmptyHtml();
+        return;
+    }
+    let html = '';
+    ai.entries.forEach((entry, ei) => {
+        entry._idx = ei;
+        if (entry.type === 'user') {
+            html += '<div class="msg-row user"><div class="bubble-user">' + esc(entry.text) + '</div></div>';
+        } else if (entry.type === 'assistant') {
+            html += '<div class="msg-row"><div class="avatar-ai">✦</div><div class="msg-col">';
+            if (entry.content && entry.content.trim()) html += '<div class="md-body">' + renderMarkdown(entry.content) + '</div>';
+            if (entry.tools && entry.tools.length) {
+                entry.tools.forEach((t, ti) => { html += toolCardHtml(entry, ti); });
+            }
+            html += '</div></div>';
+        } else if (entry.type === 'notice') {
+            html += '<div class="ai-notice"><span>' + esc(entry.text) + '</span>' +
+                (entry.retry ? '<button class="link-btn retry-btn" data-session="' + esc(entry.sessionId || '') + '">重试</button>' : '') + '</div>';
+        }
+    });
+    if (ai.requestInFlight) {
+        html += '<div class="msg-row"><div class="avatar-ai">✦</div><div class="msg-col"><div class="typing"><span></span><span></span><span></span></div></div></div>';
+    }
+    box.innerHTML = html;
+    scrollAiToBottom();
+}
+
+function submitChat() {
+    if (aiLocked()) return;
+    const input = $('#ai-input');
+    const text = input.value.trim();
+    if (!text) return;
+    if (!liveSessionId()) {
+        toast('请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。', 'error');
+        return;
+    }
+    input.value = '';
+    autoGrowAiInput();
+    ai.entries.push({ type: 'user', text });
+    ai.history.push({ role: 'user', content: text });
+    renderAi();
+    requestAi(null);
+}
+
+function requestAi(preferredSessionId) {
+    const sessionId = (preferredSessionId && (liveSessionId() === preferredSessionId || !state.active)) 
+        ? preferredSessionId : liveSessionId();
+    if (!sessionId) {
+        ai.entries.push({ type: 'notice', text: '当前没有可用的 SSH 会话，请先连接服务器后再继续对话。' });
+        updateAiInputState();
+        renderAi();
+        return;
+    }
+    const gen = ai.generation;
+    ai.requestInFlight = true;
+    updateAiInputState();
+    renderAi();
+    call('ai.chat', {
+        sessionId,
+        messages: ai.history,
+        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
+    }).then(resp => {
+        if (gen !== ai.generation) return;
+        ai.requestInFlight = false;
+        const content = (resp && resp.content) || '';
+        const rawCalls = (resp && resp.toolCalls) || [];
+        const calls = rawCalls.filter(c => c && c.command && c.command.trim()).map((c, i) => ({
+            id: c.id || ('call_' + Date.now() + '_' + i),
+            name: c.name || 'run_command',
+            command: c.command,
+            explanation: c.explanation || ''
+        }));
+        const turn = { role: 'assistant', content };
+        if (calls.length) turn.toolCalls = calls;
+        ai.history.push(turn);
+        const entry = {
+            type: 'assistant', content, model: (resp && resp.model) || '',
+            tools: calls.map(c => ({ call: c, status: 'pending' }))
+        };
+        ai.entries.push(entry);
+        if (calls.length) {
+            ai.pendingEntry = entry;
+            ai.pendingSession = sessionId;
+            ai.awaitingApproval = true;
+        }
+        updateAiInputState();
+        renderAi();
+    }).catch(err => {
+        if (gen !== ai.generation) return;
+        ai.requestInFlight = false;
+        ai.entries.push({
+            type: 'notice', text: err.message || 'AI 请求失败', retry: true, sessionId
+        });
+        updateAiInputState();
+        renderAi();
+    });
+}
+
+function historyTextFromResult(r) {
+    let s = 'exit code: ' + r.exitCode + '\n';
+    if (r.timedOut) s += 'timed out: true\n';
+    if (r.truncated) s += 'output truncated: true\n';
+    s += (r.output && r.output.length ? r.output : '(no output)');
+    return s;
+}
+
+function executeTool(entry, ti) {
+    if (ai.executingTool || ai.requestInFlight) return;
+    const tool = entry.tools[ti];
+    if (!tool || tool.status !== 'pending') return;
+    const sessionId = ai.pendingSession;
+    // Close the AI sheet so the user can watch the command execute live in the terminal.
+    closePanels();
+    if (!liveSessionId() || liveSessionId() !== sessionId) {
+        tool.status = 'done';
+        tool.error = true;
+        tool.resultMessage = '发起该命令的 SSH 会话已断开，命令未执行。';
+        ai.history.push({
+            role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
+            content: '执行失败：' + tool.resultMessage, error: true
+        });
+        renderAi();
+        checkBatchComplete(entry, sessionId);
+        return;
+    }
+    ai.executingTool = true;
+    tool.status = 'executing';
+    updateAiInputState();
+    renderAi();
+    call('sessions.exec', { sessionId, command: tool.call.command, timeoutSeconds: null }).then(result => {
+        ai.executingTool = false;
+        tool.status = 'done';
+        tool.result = result;
+        tool.error = result.exitCode !== 0 || result.timedOut;
+        ai.history.push({
+            role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
+            content: historyTextFromResult(result), error: tool.error
+        });
+        const trimmed = tool.call.command.trim();
+        if (state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
+            state.recentCommands.push(trimmed);
+            if (state.recentCommands.length > 50) state.recentCommands.shift();
+        }
+        updateAiInputState();
+        renderAi();
+        checkBatchComplete(entry, sessionId);
+    }).catch(err => {
+        ai.executingTool = false;
+        tool.status = 'done';
+        tool.error = true;
+        tool.resultMessage = err.message || '执行失败';
+        ai.history.push({
+            role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
+            content: '执行失败：' + tool.resultMessage, error: true
+        });
+        updateAiInputState();
+        renderAi();
+        checkBatchComplete(entry, sessionId);
+    });
+}
+
+function rejectTool(entry, ti) {
+    const tool = entry.tools[ti];
+    if (!tool || tool.status !== 'pending') return;
+    tool.status = 'rejected';
+    ai.history.push({
+        role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
+        content: '用户拒绝了该命令，命令没有执行。', error: true
+    });
+    renderAi();
+    checkBatchComplete(entry, ai.pendingSession);
+}
+
+function checkBatchComplete(entry, sessionId) {
+    if (!entry || !entry.tools || !entry.tools.length) return;
+    for (const t of entry.tools) {
+        if (t.status === 'pending' || t.status === 'executing') {
+            updateAiInputState();
+            return;
+        }
+    }
+    ai.awaitingApproval = false;
+    ai.pendingEntry = null;
+    updateAiInputState();
+    renderAi();
+    requestAi(sessionId);
+}
+
+function newChat() {
+    ai.generation++;
+    ai.history = [];
+    ai.entries = [];
+    ai.requestInFlight = false;
+    ai.awaitingApproval = false;
+    ai.executingTool = false;
+    ai.pendingEntry = null;
+    ai.pendingSession = null;
+    updateAiInputState();
+    renderAi();
+}
+
+function autoGrowAiInput() {
+    const el = $('#ai-input');
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(110, Math.max(40, el.scrollHeight)) + 'px';
+}
+
+/* ============================================================================================
+ * Event binding & boot
+ * ========================================================================================== */
+function bindEvents() {
+    $('#btn-connections').addEventListener('click', () => openPanel('connections-panel'));
+    $('#btn-ai').addEventListener('click', () => openPanel('ai-panel'));
+    $('#btn-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
+    $('#backdrop').addEventListener('click', closePanels);
+    $$('.close-panel').forEach(b => b.addEventListener('click', closePanels));
+
+    $('#welcome-new').addEventListener('click', () => openConnectionModal(null));
+    $('#welcome-list').addEventListener('click', () => openPanel('connections-panel'));
+    $('#conn-new-btn').addEventListener('click', () => openConnectionModal(null));
+
+    $('#cmd-send').addEventListener('click', sendComposerCommand);
+    $('#ghost-accept').addEventListener('click', acceptGhost);
+    $('#cmd-input').addEventListener('input', onComposerChanged);
+    $('#cmd-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            sendComposerCommand();
+        } else if (e.key === 'Tab' && state.ghost) {
+            e.preventDefault();
+            acceptGhost();
+        } else if (e.key === 'Escape') {
+            cancelCompletion();
+        }
+    });
+
+    $('#ai-new-chat').addEventListener('click', newChat);
+    $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
+    $('#ai-send').addEventListener('click', submitChat);
+    $('#ai-input').addEventListener('input', autoGrowAiInput);
+    $('#ai-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            submitChat();
+        }
+    });
+    $('#ai-messages').addEventListener('click', e => {
+        const suggest = e.target.closest('[data-suggest]');
+        if (suggest) {
+            if (!liveSessionId()) { toast('请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。', 'error'); return; }
+            if (aiLocked()) return;
+            $('#ai-input').value = suggest.dataset.suggest;
+            submitChat();
+            return;
+        }
+        if (e.target.closest('#ai-empty-config')) {
+            state.settingsTab = 'providers';
+            openPanel('settings-panel');
+            return;
+        }
+        const execBtn = e.target.closest('[data-texec]');
+        if (execBtn) {
+            const entry = ai.entries[parseInt(execBtn.dataset.e, 10)];
+            const ti = parseInt(execBtn.dataset.t, 10);
+            if (!entry) return;
+            if (execBtn.dataset.texec === '1') executeTool(entry, ti);
+            else rejectTool(entry, ti);
+            return;
+        }
+        const retry = e.target.closest('.retry-btn');
+        if (retry) {
+            const sessionId = retry.dataset.session || null;
+            ai.entries = ai.entries.filter(x => !(x.type === 'notice' && x.retry));
+            if (!aiLocked()) requestAi(sessionId);
+        }
+    });
+
+    $$('.tab').forEach(tab => tab.addEventListener('click', () => {
+        state.settingsTab = tab.dataset.tab;
+        renderSettings();
+    }));
+
+    // Resize terminal with viewport changes (rotation, soft keyboard, panels).
+    const ro = new ResizeObserver(() => { resizeTerminal(); });
+    ro.observe($('#terminal-wrap'));
+    window.addEventListener('resize', () => { resizeTerminal(); });
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => { resizeTerminal(); });
+    }
+}
+
+async function loadAll() {
+    await refreshConnections();
+    await refreshProviders();
+    await refreshRouting();
+    renderConnections();
+    updateConnectionHeader();
+    updateComposerState();
+    updateAiInputState();
+    renderAi();
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    bindEvents();
+    showWelcome();
+    loadAll().catch(err => toast('初始化失败：' + (err.message || err), 'error'));
+});

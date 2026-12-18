@@ -4,6 +4,7 @@ import com.jcraft.jsch.HostKey;
 import com.jcraft.jsch.HostKeyRepository;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.UserInfo;
+import com.lshell.common.FileIo;
 import com.lshell.model.HostKeyPolicy;
 
 import java.io.IOException;
@@ -187,7 +188,7 @@ public class KnownHostsRepository implements HostKeyRepository {
                 needsNewline = all[all.length - 1] != '\n';
             }
             String line = (needsNewline ? "\n" : "") + host + " " + type + " " + keyBase64 + "\n";
-            Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            FileIo.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException ex) {
             throw new IllegalStateException("无法写入 known_hosts 文件: " + file, ex);
         }
@@ -204,7 +205,7 @@ public class KnownHostsRepository implements HostKeyRepository {
                 sb.append(entry.host).append(' ').append(entry.type).append(' ').append(entry.key).append('\n');
             }
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(tmp, sb.toString(), StandardCharsets.UTF_8);
+            FileIo.writeString(tmp, sb.toString(), StandardCharsets.UTF_8);
             try {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException ex) {

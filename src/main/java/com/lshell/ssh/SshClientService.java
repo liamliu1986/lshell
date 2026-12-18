@@ -195,7 +195,8 @@ public class SshClientService {
         if (lower.contains("auth fail") || lower.contains("auth cancel") || lower.contains("userauth")
                 || lower.contains("authentication") || lower.contains("auth method")) {
             return ApiException.badGateway("SSH_AUTH_FAILED",
-                    "SSH 认证失败，请检查用户名、密码或私钥/口令是否正确。");
+                    "SSH 认证失败（用户 " + conn.username() + "@" + conn.host() + ":" + conn.port()
+                            + "），请检查用户名、密码或私钥/口令是否正确。若用户名与远程账号不一致，请编辑连接修改用户名。");
         }
         if (lower.contains("invalid privatekey") || lower.contains("privatekey") || lower.contains("passphrase")
                 || lower.contains("key is encrypted")) {
