@@ -1,0 +1,656 @@
+package com.lshell.ui;
+
+import com.formdev.flatlaf.FlatClientProperties;
+import com.lshell.dto.ConnectionDtos.ConnectionDto;
+import com.lshell.ssh.SshTerminalSession;
+import com.lshell.ui.Widgets.CardPanel;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTabbedPane;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Center workspace: a tabbed set of live terminal sessions with a welcome
+ * screen when nothing is connected. Opening a connection runs in a background
+ * worker so the Swing event thread never blocks on network I/O.
+ */
+public class TerminalWorkspace extends JPanel {
+
+    private static final String CARD_WELCOME = "welcome";
+    private static final String CARD_TABS = "tabs";
+
+    private final AppContext context;
+    private final CardLayout cards = new CardLayout();
+    private final JPanel deck = new JPanel(cards);
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final List<TerminalTab> tabList = new ArrayList<>();
+    private final List<String> recentCommands = new ArrayList<>();
+    private Runnable activeChangedListener = () -> {
+    };
+
+    public TerminalWorkspace(AppContext context, Runnable onNewConnection, Runnable onImportConfig) {
+        super(new BorderLayout());
+        this.context = context;
+        setOpaque(true);
+        setBackground(Theme.BG_ROOT);
+
+        styleTabs();
+        deck.setOpaque(false);
+        deck.add(buildWelcome(onNewConnection, onImportConfig), CARD_WELCOME);
+        deck.add(tabs, CARD_TABS);
+        add(deck, BorderLayout.CENTER);
+
+        tabs.addChangeListener(e -> activeChangedListener.run());
+        cards.show(deck, CARD_WELCOME);
+    }
+
+    public void setActiveChangedListener(Runnable listener) {
+        this.activeChangedListener = listener == null ? () -> {
+        } : listener;
+    }
+
+    private void styleTabs() {
+        tabs.setFont(Theme.ui(13));
+        tabs.setBackground(Theme.BG_SIDEBAR);
+        tabs.setForeground(Theme.TEXT_SOFT);
+        tabs.setBorder(BorderFactory.createEmptyBorder());
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, "card");
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_HEIGHT, 38);
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SHOW_TAB_SEPARATORS, false);
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_HAS_FULL_BORDER, false);
+        tabs.putClientProperty(FlatClientProperties.TABBED_PANE_SCROLL_BUTTONS_POLICY, "asNeeded");
+        tabs.putClientProperty(Widgets.STYLE, "tabArc: 10; tabSelectionHeight: 2; tabSelectionArc: 10;"
+                + " tabInsets: 6, 10, 6, 10; underlineColor: #22d3ee;"
+                + " selectedBackground: #101c32; hoverColor: #0e1728;"
+                + " background: #0a101d;");
+    }
+
+    // ---- Welcome screen --------------------------------------------------------------------
+
+    private JComponent buildWelcome(Runnable onNewConnection, Runnable onImportConfig) {
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(Theme.BG_ROOT);
+
+        JPanel column = new JPanel();
+        column.setOpaque(false);
+        column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+
+        Widgets.BrandMark mark = new Widgets.BrandMark(68);
+        mark.setAlignmentX(Component.CENTER_ALIGNMENT);
+        column.add(mark);
+        column.add(Box.createVerticalStrut(22));
+
+        JLabel title = new JLabel("欢迎使用 Lshell");
+        title.setFont(Theme.uiBold(26));
+        title.setForeground(Theme.TEXT);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        column.add(title);
+        column.add(Box.createVerticalStrut(8));
+
+        JLabel subtitle = new JLabel("桌面 SSH 工作台 · 连接服务器，在终端里与 AI 助手协作");
+        subtitle.setFont(Theme.ui(14));
+        subtitle.setForeground(Theme.TEXT_MUTED);
+        subtitle.setAlignmentX(Component.CENTER_ALIGNMENT);
+        column.add(subtitle);
+        column.add(Box.createVerticalStrut(26));
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+        actions.setOpaque(false);
+        actions.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JButton newBtn = Widgets.primaryButton("新建连接", Icons.of("plus", 15, new Color(0x04121f)));
+        newBtn.addActionListener(e -> onNewConnection.run());
+        JButton importBtn = Widgets.secondaryButton("导入 ~/.ssh/config", Icons.of("download", 15, Theme.TEXT_SOFT));
+        importBtn.addActionListener(e -> onImportConfig.run());
+        actions.add(newBtn);
+        actions.add(importBtn);
+        actions.setMaximumSize(new Dimension(620, actions.getPreferredSize().height));
+        column.add(actions);
+        column.add(Box.createVerticalStrut(34));
+
+        JPanel features = new JPanel(new GridLayout(1, 3, 12, 0));
+        features.setOpaque(false);
+        features.add(featureCard("terminal", Theme.ACCENT, "交互式终端",
+                "完整 xterm 体验，多标签并行会话，直接连接远程 Shell。"));
+        features.add(featureCard("sparkles", Theme.INDIGO, "AI 运维助手",
+                "AI 提出的每条命令都需要你批准后才会执行，结果自动回传。"));
+        features.add(featureCard("send", Theme.GREEN, "智能命令补全",
+                "输入命令时在行尾显示灰色建议，按 Tab 一键接受。"));
+        features.setAlignmentX(Component.CENTER_ALIGNMENT);
+        features.setMaximumSize(new Dimension(820, 132));
+        features.setPreferredSize(new Dimension(820, 132));
+        column.add(features);
+        column.add(Box.createVerticalStrut(28));
+
+        JLabel hint = new JLabel("所有配置与加密凭据仅保存在本机 ~/.lshell 目录，不经过任何中转服务器");
+        hint.setFont(Theme.ui(12));
+        hint.setForeground(Theme.TEXT_FAINT);
+        hint.setAlignmentX(Component.CENTER_ALIGNMENT);
+        column.add(hint);
+
+        GridBagConstraints gc = new GridBagConstraints();
+        gc.gridx = 0;
+        gc.gridy = 0;
+        gc.anchor = GridBagConstraints.CENTER;
+        outer.add(column, gc);
+        return outer;
+    }
+
+    private JComponent featureCard(String iconName, Color accent, String title, String desc) {
+        CardPanel card = Widgets.card(Theme.BG_PANEL, Theme.BORDER, 16);
+        card.setLayout(new BorderLayout(0, 10));
+        card.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+
+        JComponent tile = Widgets.iconTile(Icons.of(iconName, 20, accent), Theme.alpha(accent, 28), 38);
+        JPanel top = Widgets.transparent(new BorderLayout());
+        top.add(tile, BorderLayout.WEST);
+        card.add(top, BorderLayout.NORTH);
+
+        JPanel texts = Widgets.transparent(new BorderLayout(0, 5));
+        JLabel titleLabel = Widgets.boldLabel(title, 13.5f, Theme.TEXT);
+        texts.add(titleLabel, BorderLayout.NORTH);
+        texts.add(Widgets.wrapText(desc, 12, Theme.TEXT_MUTED), BorderLayout.CENTER);
+        card.add(texts, BorderLayout.CENTER);
+        return card;
+    }
+
+    // ---- Opening / closing sessions --------------------------------------------------------
+
+    public void openConnection(ConnectionDto connection) {
+        if (connection == null) {
+            return;
+        }
+        for (TerminalTab tab : tabList) {
+            if (tab.connectionId().equals(connection.id()) && !tab.closing && tab.state != TabState.DISCONNECTED
+                    && tab.state != TabState.FAILED) {
+                tabs.setSelectedComponent(tab);
+                tab.focusTerminal();
+                return;
+            }
+        }
+        TerminalTab tab = new TerminalTab(connection);
+        tab.bindActions(() -> closeTab(tab), () -> reconnect(tab));
+        tabList.add(tab);
+        tabs.addTab("", tab);
+        tabs.setTabComponentAt(tabs.indexOfComponent(tab), tab.header);
+        cards.show(deck, CARD_TABS);
+        tabs.setSelectedComponent(tab);
+        connect(tab);
+        activeChangedListener.run();
+    }
+
+    private void connect(TerminalTab tab) {
+        if (tab.closing) {
+            return;
+        }
+        tab.setConnecting();
+        tab.worker = new SwingWorker<SshTerminalSession, Void>() {
+            @Override
+            protected SshTerminalSession doInBackground() {
+                return context.sessions.openSession(tab.connectionId(), 120, 32);
+            }
+
+            @Override
+            protected void done() {
+                if (tab.closing) {
+                    // Tab was closed while connecting: clean up the session if it succeeded.
+                    try {
+                        SshTerminalSession late = get();
+                        if (late != null) {
+                            context.sessions.closeSession(late.id());
+                            late.close();
+                        }
+                    } catch (Exception ignored) {
+                        // connection failed or was cancelled
+                    }
+                    return;
+                }
+                try {
+                    SshTerminalSession session = get();
+                    attach(tab, session);
+                } catch (Exception ex) {
+                    tab.setFailed(rootMessage(ex));
+                    activeChangedListener.run();
+                }
+            }
+        };
+        tab.worker.execute();
+    }
+
+    private void attach(TerminalTab tab, SshTerminalSession session) {
+        TerminalPane pane = new TerminalPane(session);
+        tab.attach(pane);
+        session.addCloseListener(() -> SwingUtilities.invokeLater(() -> {
+            if (tab.closing || tab.pane != pane) {
+                return;
+            }
+            tab.setDisconnected();
+            activeChangedListener.run();
+        }));
+        activeChangedListener.run();
+    }
+
+    public void closeTab(TerminalTab tab) {
+        if (tab == null || tab.closing) {
+            return;
+        }
+        tab.closing = true;
+        if (tab.worker != null) {
+            tab.worker.cancel(true);
+        }
+        TerminalPane pane = tab.pane;
+        tab.pane = null;
+        if (pane != null) {
+            String sessionId = pane.session().id();
+            pane.dispose();
+            context.sessions.closeSession(sessionId);
+        }
+        tabList.remove(tab);
+        tabs.remove(tab);
+        if (tabList.isEmpty()) {
+            cards.show(deck, CARD_WELCOME);
+        }
+        activeChangedListener.run();
+    }
+
+    public void closeAll() {
+        for (TerminalTab tab : new ArrayList<>(tabList)) {
+            closeTab(tab);
+        }
+    }
+
+    private void reconnect(TerminalTab tab) {
+        if (tab.closing) {
+            return;
+        }
+        TerminalPane old = tab.pane;
+        tab.pane = null;
+        if (old != null) {
+            String sessionId = old.session().id();
+            old.dispose();
+            context.sessions.closeSession(sessionId);
+        }
+        connect(tab);
+    }
+
+    // ---- Active tab accessors --------------------------------------------------------------
+
+    public TerminalTab activeTab() {
+        Component selected = tabs.getSelectedComponent();
+        if (selected instanceof TerminalTab tab && !tabList.isEmpty()) {
+            return tab;
+        }
+        return null;
+    }
+
+    public String activeSessionId() {
+        TerminalTab tab = activeTab();
+        return tab == null ? null : tab.sessionId();
+    }
+
+    public ConnectionDto activeConnection() {
+        TerminalTab tab = activeTab();
+        return tab == null ? null : tab.connection;
+    }
+
+    public String activeExcerpt() {
+        TerminalTab tab = activeTab();
+        if (tab == null || tab.pane == null) {
+            return "";
+        }
+        return tab.pane.excerpt();
+    }
+
+    /**
+     * Selects the tab owning the given session so the user can watch commands
+     * approved from the AI panel run in the shell. Does not steal keyboard focus.
+     */
+    public boolean revealSession(String sessionId) {
+        if (sessionId == null) {
+            return false;
+        }
+        for (TerminalTab tab : tabList) {
+            if (sessionId.equals(tab.sessionId())) {
+                tabs.setSelectedComponent(tab);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the given session id belongs to a live connected tab. */
+    public boolean hasSession(String sessionId) {
+        if (sessionId == null) {
+            return false;
+        }
+        for (TerminalTab tab : tabList) {
+            if (sessionId.equals(tab.sessionId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void focusActiveTerminal() {
+        TerminalTab tab = activeTab();
+        if (tab != null) {
+            tab.focusTerminal();
+        }
+    }
+
+    public void setSessionActiveChanged(Runnable listener) {
+        this.activeChangedListener = listener == null ? () -> {
+        } : listener;
+    }
+
+    public List<String> recentCommands() {
+        return List.copyOf(recentCommands);
+    }
+
+    public void recordCommand(String command) {
+        if (command == null || command.isBlank()) {
+            return;
+        }
+        String trimmed = command.trim();
+        if (!recentCommands.isEmpty() && recentCommands.get(recentCommands.size() - 1).equals(trimmed)) {
+            return;
+        }
+        recentCommands.add(trimmed);
+        while (recentCommands.size() > 50) {
+            recentCommands.remove(0);
+        }
+    }
+
+    private static String rootMessage(Throwable ex) {
+        Throwable current = ex;
+        while (current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        String msg = current.getMessage();
+        return msg == null || msg.isBlank() ? current.getClass().getSimpleName() : msg;
+    }
+
+    // ---- Tab -------------------------------------------------------------------------------
+
+    public enum TabState {CONNECTING, CONNECTED, DISCONNECTED, FAILED}
+
+    public static final class TerminalTab extends JPanel {
+        private final ConnectionDto connection;
+        private final JLabel titleLabel;
+        private final Widgets.Dot dot;
+        private final JPanel header;
+        private TabState state = TabState.CONNECTING;
+        private TerminalPane pane;
+        private SwingWorker<SshTerminalSession, Void> worker;
+        private boolean closing;
+        private Runnable onClose;
+        private Runnable onReconnect;
+
+        private TerminalTab(ConnectionDto connection) {
+            super(new BorderLayout());
+            this.connection = connection;
+            setOpaque(true);
+            setBackground(new Color(0x080e1a));
+
+            titleLabel = new JLabel();
+            titleLabel.setFont(Theme.ui(13));
+            titleLabel.setForeground(Theme.TEXT);
+            dot = new Widgets.Dot(Theme.AMBER, 7);
+
+            JButton closeBtn = new JButton(Icons.of("x", 12, Theme.TEXT_MUTED));
+            closeBtn.setPreferredSize(new Dimension(22, 22));
+            closeBtn.setFocusable(false);
+            closeBtn.setContentAreaFilled(false);
+            closeBtn.setBorderPainted(false);
+            closeBtn.setOpaque(false);
+            closeBtn.setToolTipText("关闭标签页");
+            closeBtn.setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
+            closeBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            closeBtn.addActionListener(e -> {
+                if (onClose != null) {
+                    onClose.run();
+                }
+            });
+
+            header = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            header.setOpaque(false);
+            header.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 2));
+            header.add(dot);
+            header.add(titleLabel);
+            header.add(closeBtn);
+            header.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    JTabbedPane parent = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, header);
+                    if (parent != null) {
+                        parent.setSelectedComponent(TerminalTab.this);
+                    }
+                }
+            });
+            setTitle(connection.name());
+        }
+
+        public ConnectionDto connection() {
+            return connection;
+        }
+
+        public String connectionId() {
+            return connection.id();
+        }
+
+        public String sessionId() {
+            if (pane == null || state != TabState.CONNECTED) {
+                return null;
+            }
+            String id = pane.session().id();
+            return pane.session().isConnected() ? id : null;
+        }
+
+        /** Sends a command line to the interactive shell of this tab. */
+        public void sendToTerminal(String command) {
+            if (pane == null || state != TabState.CONNECTED || !pane.session().isConnected()) {
+                throw com.lshell.common.ApiException.conflict("SSH_SESSION_CLOSED", "当前标签页的 SSH 会话已断开。");
+            }
+            pane.sendCommand(command);
+        }
+
+        private void setTitle(String text) {
+            String clipped = text.length() > 20 ? text.substring(0, 19) + "…" : text;
+            titleLabel.setText(clipped);
+            header.setToolTipText(connection.name() + " · " + connection.username() + "@" + connection.host()
+                    + ":" + connection.port());
+            header.revalidate();
+        }
+
+        private void setConnecting() {
+            state = TabState.CONNECTING;
+            dot.setColor(Theme.AMBER);
+            setTitle(connection.name() + " · 连接中");
+            showStatus(buildStatusPanel("正在连接 " + connection.username() + "@" + connection.host() + ":"
+                    + connection.port() + " …", Theme.AMBER, null, null, null));
+        }
+
+        private void attach(TerminalPane newPane) {
+            state = TabState.CONNECTED;
+            pane = newPane;
+            removeAll();
+            add(newPane, BorderLayout.CENTER);
+            dot.setColor(Theme.GREEN);
+            setTitle(connection.name());
+            revalidate();
+            repaint();
+            newPane.start();
+        }
+
+        private void setFailed(String message) {
+            state = TabState.FAILED;
+            dot.setColor(Theme.RED);
+            setTitle(connection.name() + " · 连接失败");
+            showStatus(buildStatusPanel("无法连接到 " + connection.name() + "\n" + message, Theme.RED,
+                    "重试", () -> {
+                        if (onReconnect != null) {
+                            onReconnect.run();
+                        }
+                    }, "关闭标签页"));
+        }
+
+        private void setDisconnected() {
+            state = TabState.DISCONNECTED;
+            dot.setColor(Theme.RED);
+            setTitle(connection.name() + " · 已断开");
+            if (pane != null) {
+                pane.dispose();
+                pane = null;
+            }
+            showStatus(buildStatusPanel("与 " + connection.username() + "@" + connection.host()
+                            + " 的连接已断开。\n可以重新连接，或关闭此标签页。", Theme.RED,
+                    "重新连接", () -> {
+                        if (onReconnect != null) {
+                            onReconnect.run();
+                        }
+                    }, "关闭标签页"));
+        }
+
+        private void showStatus(JComponent content) {
+            removeAll();
+            add(content, BorderLayout.CENTER);
+            revalidate();
+            repaint();
+        }
+
+        private JComponent buildStatusPanel(String message, Color accent, String primaryText,
+                                            Runnable primaryAction, String secondaryText) {
+            JPanel wrapper = new JPanel(new java.awt.GridBagLayout());
+            wrapper.setBackground(new Color(0x080e1a));
+
+            JPanel box = new JPanel();
+            box.setOpaque(false);
+            box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+
+            JComponent iconTile = Widgets.iconTile(
+                    Icons.of("terminal", 22, accent), Theme.alpha(accent, 26), 46);
+            iconTile.setAlignmentX(Component.CENTER_ALIGNMENT);
+            box.add(iconTile);
+            box.add(Box.createVerticalStrut(16));
+
+            JTextBlock text = new JTextBlock(message, accent == Theme.AMBER);
+            text.setAlignmentX(Component.CENTER_ALIGNMENT);
+            box.add(text);
+
+            if (primaryAction != null || secondaryText != null) {
+                box.add(Box.createVerticalStrut(18));
+                JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+                buttons.setOpaque(false);
+                buttons.setAlignmentX(Component.CENTER_ALIGNMENT);
+                if (primaryAction != null) {
+                    JButton primary = primaryText.equals("重新连接")
+                            ? Widgets.primaryButton(primaryText, Icons.of("refresh", 14, new Color(0x04121f)))
+                            : Widgets.primaryButton(primaryText, null);
+                    primary.addActionListener(e -> primaryAction.run());
+                    buttons.add(primary);
+                }
+                if (secondaryText != null) {
+                    JButton secondary = Widgets.secondaryButton(secondaryText, null);
+                    secondary.addActionListener(e -> {
+                        if (onClose != null) {
+                            onClose.run();
+                        }
+                    });
+                    buttons.add(secondary);
+                }
+                box.add(buttons);
+            }
+
+            GridBagConstraints gc = new GridBagConstraints();
+            gc.gridx = 0;
+            gc.gridy = 0;
+            wrapper.add(box, gc);
+            return wrapper;
+        }
+
+        private void focusTerminal() {
+            if (pane != null) {
+                pane.focusTerminal();
+            }
+        }
+
+        void bindActions(Runnable onClose, Runnable onReconnect) {
+            this.onClose = onClose;
+            this.onReconnect = onReconnect;
+        }
+    }
+
+    /** Multi-line centered message used on connecting / disconnected / failed panels. */
+    private static final class JTextBlock extends JComponent {
+        private final String[] lines;
+        private final boolean withSpinner;
+        private int angle;
+        private Timer timer;
+
+        private JTextBlock(String message, boolean spinner) {
+            this.lines = message.split("\n");
+            this.withSpinner = spinner;
+            setOpaque(false);
+            setFont(Theme.ui(13));
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            FontMetrics fm = getFontMetrics(Theme.ui(13));
+            int w = 0;
+            for (String line : lines) {
+                w = Math.max(w, fm.stringWidth(line));
+            }
+            return new Dimension(w + 56, lines.length * (fm.getHeight() + 4) + 4);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setFont(Theme.ui(13));
+                FontMetrics fm = g2.getFontMetrics();
+                int lineH = fm.getHeight() + 4;
+                int y = lineH;
+                for (String line : lines) {
+                    int x = (getWidth() - fm.stringWidth(line)) / 2;
+                    g2.setColor(Theme.TEXT_SOFT);
+                    g2.drawString(line, Math.max(0, x), y);
+                    y += lineH;
+                }
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+}

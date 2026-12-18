@@ -1,0 +1,920 @@
+package com.lshell.ui;
+
+import com.formdev.flatlaf.FlatClientProperties;
+import com.lshell.common.ApiException;
+import com.lshell.dto.AiDtos.ChatContext;
+import com.lshell.dto.AiDtos.ChatRequest;
+import com.lshell.dto.AiDtos.ChatResponse;
+import com.lshell.dto.AiDtos.ChatTurnDto;
+import com.lshell.dto.AiDtos.ToolCallDto;
+import com.lshell.dto.ProviderDtos.ProviderDto;
+import com.lshell.dto.ProviderDtos.RoutingDto;
+import com.lshell.dto.SshDtos.ExecResult;
+import com.lshell.ui.Widgets.CardPanel;
+
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollBar;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+
+/**
+ * Right-hand AI assistant: chat history, Markdown replies, command approval
+ * cards (nothing runs without explicit approval) and the chat input.
+ */
+public class AiChatPanel extends JPanel {
+
+    private final AppContext context;
+    private final TerminalWorkspace workspace;
+    private final ToastStack toasts;
+    private final Runnable onOpenSettings;
+
+    private final ScrollableColumn messages = new ScrollableColumn();
+    private final JScrollPane scroll;
+    private final JLabel modelChip;
+    private final CardPanel configBanner;
+    private final JTextArea input = new JTextArea(2, 10);
+    private final JButton sendButton;
+    private final JLabel hintLabel;
+    private final JComponent emptyPanel;
+
+    private final List<ChatTurnDto> history = new ArrayList<>();
+    private final List<PendingTool> batch = new ArrayList<>();
+
+    private long generation;
+    private boolean requestInFlight;
+    private boolean awaitingApproval;
+    private boolean executingTool;
+    private boolean thinkingShown;
+    private JComponent thinkingRow;
+    private Timer thinkingTimer;
+
+    public AiChatPanel(AppContext context, TerminalWorkspace workspace, ToastStack toasts, Runnable onOpenSettings) {
+        super(new BorderLayout());
+        this.context = context;
+        this.workspace = workspace;
+        this.toasts = toasts;
+        this.onOpenSettings = onOpenSettings == null ? () -> {
+        } : onOpenSettings;
+
+        setBackground(Theme.BG_PANEL);
+        setOpaque(true);
+        setPreferredSize(new Dimension(388, 600));
+        setMinimumSize(new Dimension(320, 200));
+        setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0, Theme.BORDER));
+
+        // ---- Header ----
+        JPanel header = Widgets.transparent(new BorderLayout());
+        header.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER),
+                BorderFactory.createEmptyBorder(11, 14, 11, 10)));
+
+        JPanel titleBox = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 9, 0));
+        JComponent tile = Widgets.iconTile(Icons.of("sparkles", 16, Theme.INDIGO),
+                Theme.alpha(Theme.INDIGO, 30), 30);
+        titleBox.add(tile);
+        JPanel titleTexts = Widgets.transparent(new BorderLayout(0, 1));
+        titleTexts.add(Widgets.boldLabel("AI 助手", 14, Theme.TEXT), BorderLayout.NORTH);
+        modelChip = Widgets.label("未配置模型", 11, Theme.TEXT_MUTED);
+        titleTexts.add(modelChip, BorderLayout.SOUTH);
+        titleBox.add(titleTexts);
+        header.add(titleBox, BorderLayout.WEST);
+
+        JPanel headerActions = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 2, 2));
+        JButton newChat = Widgets.iconButton(Icons.of("plus", 16, Theme.TEXT_MUTED), "新对话");
+        newChat.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
+        newChat.addActionListener(e -> newChat());
+        JButton settings = Widgets.iconButton(Icons.of("settings", 16, Theme.TEXT_MUTED), "模型与路由设置");
+        settings.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
+        settings.addActionListener(e -> this.onOpenSettings.run());
+        headerActions.add(newChat);
+        headerActions.add(settings);
+        header.add(headerActions, BorderLayout.EAST);
+        add(header, BorderLayout.NORTH);
+
+        // ---- Messages ----
+        messages.setBorder(BorderFactory.createEmptyBorder(12, 12, 4, 10));
+        scroll = Widgets.scroll(messages);
+        emptyPanel = buildEmptyPanel();
+        messages.add(emptyPanel);
+
+        // ---- Chat input ----
+        JPanel inputArea = Widgets.transparent(new BorderLayout());
+        inputArea.setBorder(BorderFactory.createEmptyBorder(8, 12, 6, 12));
+        CardPanel inputCard = Widgets.card(Theme.BG_INPUT, Theme.BORDER_STRONG, 12);
+        inputCard.setLayout(new BorderLayout(0, 4));
+        inputCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 8));
+
+        input.setFont(Theme.ui(13));
+        input.setForeground(Theme.TEXT);
+        input.setCaretColor(Theme.TEXT);
+        input.setOpaque(false);
+        input.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
+        input.setLineWrap(true);
+        input.setWrapStyleWord(true);
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "向 AI 提问，例如：检查磁盘使用情况…");
+        input.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "lshell.chat-send");
+        input.getActionMap().put("lshell.chat-send", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                submitInput();
+            }
+        });
+        inputCard.add(input, BorderLayout.CENTER);
+
+        JPanel inputBottom = Widgets.transparent(new BorderLayout());
+        hintLabel = Widgets.label("Enter 发送 · Shift+Enter 换行", 11, Theme.TEXT_FAINT);
+        inputBottom.add(hintLabel, BorderLayout.WEST);
+        sendButton = new JButton(Icons.of("send", 13, new Color(0x04121f)));
+        sendButton.setToolTipText("发送 (Enter)");
+        sendButton.setFocusable(false);
+        sendButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        sendButton.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #22d3ee; hoverBackground: #67e8f9; pressedBackground: #0ea5b7;"
+                + " disabledBackground: #15263a; margin: 0, 0, 0, 0;");
+        Dimension sendSize = new Dimension(30, 28);
+        sendButton.setPreferredSize(sendSize);
+        sendButton.setMinimumSize(sendSize);
+        sendButton.addActionListener(e -> submitInput());
+        JPanel sendWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        sendWrap.add(sendButton);
+        inputBottom.add(sendWrap, BorderLayout.EAST);
+        inputCard.add(inputBottom, BorderLayout.SOUTH);
+
+        inputArea.add(inputCard, BorderLayout.CENTER);
+        JLabel footer = Widgets.label("AI 提出的命令必须经你批准后才会在远程服务器执行", 10.5f, Theme.TEXT_FAINT);
+        footer.setHorizontalAlignment(SwingConstants.CENTER);
+        JPanel footerWrap = Widgets.transparent(new BorderLayout());
+        footerWrap.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+        footerWrap.add(footer, BorderLayout.CENTER);
+        inputArea.add(footerWrap, BorderLayout.SOUTH);
+
+        // ---- Config banner ----
+        JPanel bannerWrap = Widgets.transparent(new BorderLayout());
+        bannerWrap.setBorder(BorderFactory.createEmptyBorder(8, 12, 0, 12));
+        configBanner = Widgets.card(new Color(0x1d1a0e), new Color(0x4a3a1a), 10);
+        configBanner.setLayout(new BorderLayout(8, 0));
+        configBanner.setBorder(BorderFactory.createEmptyBorder(7, 10, 7, 8));
+        JLabel bannerIcon = new JLabel(Icons.of("alert", 14, Theme.AMBER));
+        configBanner.add(bannerIcon, BorderLayout.WEST);
+        JLabel bannerText = Widgets.label("尚未配置对话模型", 12, new Color(0xf5d48a));
+        configBanner.add(bannerText, BorderLayout.CENTER);
+        JButton goConfig = Widgets.linkButton("去配置", Theme.ACCENT);
+        goConfig.addActionListener(e -> this.onOpenSettings.run());
+        configBanner.add(goConfig, BorderLayout.EAST);
+        configBanner.setVisible(false);
+        bannerWrap.add(configBanner, BorderLayout.CENTER);
+
+        JPanel center = Widgets.transparent(new BorderLayout());
+        center.add(bannerWrap, BorderLayout.NORTH);
+        center.add(scroll, BorderLayout.CENTER);
+        add(center, BorderLayout.CENTER);
+        add(inputArea, BorderLayout.SOUTH);
+
+        refreshModel();
+        updateInputState();
+    }
+
+    // ---- Public API ------------------------------------------------------------------------
+
+    /** Re-reads routing configuration and updates the model chip / banner. */
+    public void refreshModel() {
+        boolean configured = false;
+        try {
+            RoutingDto routing = context.providers.getRouting();
+            String pid = routing.chat() == null || routing.chat().providerId() == null ? "" : routing.chat().providerId();
+            String model = routing.chat() == null || routing.chat().model() == null ? "" : routing.chat().model();
+            if (!pid.isBlank() && !model.isBlank()) {
+                configured = true;
+                String providerName = context.providers.list().stream()
+                        .filter(p -> p.id().equals(pid))
+                        .map(ProviderDto::name)
+                        .findFirst().orElse("供应商");
+                String full = providerName + " · " + model;
+                modelChip.setText(Widgets.ellipsis(full, Theme.ui(11), 225));
+                modelChip.setToolTipText("当前对话模型：" + full);
+                modelChip.setForeground(Theme.TEXT_MUTED);
+            }
+        } catch (RuntimeException ex) {
+            configured = false;
+        }
+        if (!configured) {
+            modelChip.setText("未配置模型");
+            modelChip.setToolTipText("点击右上角设置按钮配置模型供应商与路由");
+            modelChip.setForeground(Theme.AMBER);
+        }
+        configBanner.setVisible(!configured);
+        revalidate();
+        repaint();
+    }
+
+    /** Starts a fresh conversation, discarding in-flight responses from the old one. */
+    public void newChat() {
+        generation++;
+        requestInFlight = false;
+        awaitingApproval = false;
+        executingTool = false;
+        batch.clear();
+        history.clear();
+        hideThinking();
+        messages.removeAll();
+        messages.add(emptyPanel);
+        messages.revalidate();
+        messages.repaint();
+        input.setText("");
+        updateInputState();
+        scrollToBottom();
+    }
+
+    public void focusInput() {
+        SwingUtilities.invokeLater(input::requestFocusInWindow);
+    }
+
+    public void dispose() {
+        if (thinkingTimer != null) {
+            thinkingTimer.stop();
+        }
+    }
+
+    // ---- Empty state -----------------------------------------------------------------------
+
+    private JComponent buildEmptyPanel() {
+        JPanel panel = Widgets.transparent(null);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(BorderFactory.createEmptyBorder(36, 6, 8, 6));
+        panel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JComponent tile = Widgets.iconTile(Icons.of("sparkles", 24, Theme.INDIGO),
+                Theme.alpha(Theme.INDIGO, 26), 48);
+        tile.setAlignmentX(Component.CENTER_ALIGNMENT);
+        panel.add(tile);
+        panel.add(Box.createVerticalStrut(14));
+
+        JLabel title = Widgets.centered(Widgets.boldLabel("今天想做点什么？", 16, Theme.TEXT));
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        panel.add(title);
+        panel.add(Box.createVerticalStrut(7));
+
+        JLabel desc = new JLabel("<html><div style='text-align:center; width: 250px;'>"
+                + "AI 会结合当前终端的最近输出给出建议。涉及执行的命令必须由你批准后才会运行。</div></html>");
+        desc.setFont(Theme.ui(12.5f));
+        desc.setForeground(Theme.TEXT_MUTED);
+        desc.setHorizontalAlignment(SwingConstants.CENTER);
+        desc.setAlignmentX(Component.CENTER_ALIGNMENT);
+        panel.add(desc);
+        panel.add(Box.createVerticalStrut(20));
+
+        addSuggestion(panel, "查看磁盘使用情况和占用最大的目录");
+        addSuggestion(panel, "检查系统负载、内存和资源占用最高的进程");
+        addSuggestion(panel, "查看最近登录记录和失败的登录尝试");
+
+        panel.add(Box.createVerticalStrut(14));
+        JButton configure = Widgets.secondaryButton("配置 AI 模型", Icons.of("settings", 14, Theme.TEXT_SOFT));
+        configure.setAlignmentX(Component.CENTER_ALIGNMENT);
+        configure.addActionListener(e -> onOpenSettings.run());
+        panel.add(configure);
+        Dimension pref = panel.getPreferredSize();
+        panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, pref.height));
+        return panel;
+    }
+
+    private void addSuggestion(JPanel parent, String text) {
+        CardPanel chip = Widgets.card(new Color(0x101c32), new Color(0x20314d), 11);
+        chip.setLayout(new BorderLayout(8, 0));
+        chip.setBorder(BorderFactory.createEmptyBorder(9, 10, 9, 10));
+        chip.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        chip.add(new JLabel(Icons.of("arrow-right", 13, Theme.ACCENT)), BorderLayout.WEST);
+        JLabel label = Widgets.label(text, 12.5f, Theme.TEXT_SOFT);
+        chip.add(label, BorderLayout.CENTER);
+        chip.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseEntered(java.awt.event.MouseEvent e) {
+                chip.setColors(new Color(0x14233d), Theme.BORDER_STRONG);
+            }
+
+            @Override
+            public void mouseExited(java.awt.event.MouseEvent e) {
+                chip.setColors(new Color(0x101c32), new Color(0x20314d));
+            }
+
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getButton() == java.awt.event.MouseEvent.BUTTON1) {
+                    if (isLocked()) {
+                        return;
+                    }
+                    input.setText(text);
+                    submitInput();
+                }
+            }
+        });
+        JComponent row = fullWidth(chip, 0, 8);
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
+        parent.add(row);
+    }
+
+    // ---- Sending & AI calls ----------------------------------------------------------------
+
+    private boolean isLocked() {
+        return requestInFlight || awaitingApproval || executingTool;
+    }
+
+    private void updateInputState() {
+        boolean hasSession = workspace.activeSessionId() != null;
+        boolean locked = isLocked();
+        input.setEnabled(hasSession);
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, hasSession
+                ? "向 AI 提问，例如：检查磁盘使用情况…"
+                : "请先连接一台服务器，再向 AI 助手提问");
+        sendButton.setEnabled(hasSession && !locked);
+        if (!hasSession) {
+            hintLabel.setText("连接服务器后即可与 AI 助手对话");
+            hintLabel.setForeground(Theme.TEXT_FAINT);
+        } else if (awaitingApproval) {
+            hintLabel.setText("请先批准或拒绝上方命令");
+            hintLabel.setForeground(Theme.AMBER);
+        } else if (executingTool) {
+            hintLabel.setText("正在执行命令…");
+            hintLabel.setForeground(Theme.AMBER);
+        } else if (requestInFlight) {
+            hintLabel.setText("AI 正在思考…");
+            hintLabel.setForeground(Theme.ACCENT);
+        } else {
+            hintLabel.setText("Enter 发送 · Shift+Enter 换行");
+            hintLabel.setForeground(Theme.TEXT_FAINT);
+        }
+    }
+
+    /** Called when the active terminal tab or its connection state changes. */
+    public void refreshSessionState() {
+        updateInputState();
+    }
+
+    private void submitInput() {
+        if (isLocked()) {
+            return;
+        }
+        String text = input.getText();
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        if (workspace.activeSessionId() == null) {
+            toasts.error("请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。");
+            return;
+        }
+        String trimmed = text.trim();
+        input.setText("");
+        hideEmptyPanel();
+        addUserMessage(trimmed);
+        history.add(ChatTurnDto.user(trimmed));
+        requestAi(null);
+    }
+
+    private void requestAi(String preferredSessionId) {
+        String sessionId = preferredSessionId != null && workspace.hasSession(preferredSessionId)
+                ? preferredSessionId : workspace.activeSessionId();
+        if (sessionId == null) {
+            addSystemNotice("当前没有可用的 SSH 会话，请先连接服务器后再继续对话。", null);
+            updateInputState();
+            return;
+        }
+        long gen = generation;
+        ChatRequest request = new ChatRequest(sessionId, List.copyOf(history),
+                new ChatContext(workspace.activeExcerpt(), workspace.recentCommands()));
+        requestInFlight = true;
+        showThinking();
+        updateInputState();
+        scrollToBottom();
+        SwingWorker<ChatResponse, Void> worker = new SwingWorker<>() {
+            @Override
+            protected ChatResponse doInBackground() {
+                return context.ai.chat(request);
+            }
+
+            @Override
+            protected void done() {
+                if (gen != generation) {
+                    return;
+                }
+                requestInFlight = false;
+                hideThinking();
+                try {
+                    ChatResponse response = get();
+                    handleResponse(response, sessionId);
+                } catch (Exception ex) {
+                    String message = friendlyError(ex);
+                    addSystemNotice(message, () -> {
+                        if (gen == generation && !isLocked()) {
+                            requestAi(sessionId);
+                        }
+                    });
+                    updateInputState();
+                    scrollToBottom();
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void handleResponse(ChatResponse response, String sessionId) {
+        String content = response == null || response.content() == null ? "" : response.content();
+        List<ToolCallDto> calls = normalizeToolCalls(response == null ? null : response.toolCalls());
+        history.add(ChatTurnDto.assistant(content, calls.isEmpty() ? null : calls));
+
+        JPanel toolHost = new JPanel() {
+            @Override
+            public Dimension getMaximumSize() {
+                Dimension pref = getPreferredSize();
+                return new Dimension(Integer.MAX_VALUE, pref.height);
+            }
+        };
+        toolHost.setOpaque(false);
+        toolHost.setLayout(new BoxLayout(toolHost, BoxLayout.Y_AXIS));
+        toolHost.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        addAssistantMessage(content, calls.isEmpty(), response == null ? null : response.model(), toolHost);
+
+        if (!calls.isEmpty()) {
+            awaitingApproval = true;
+            for (ToolCallDto call : calls) {
+                PendingTool pending = new PendingTool(call, sessionId);
+                pending.card = new ToolCardView(pending);
+                batch.add(pending);
+                toolHost.add(fullWidth(pending.card, 8, 0));
+            }
+            toolHost.revalidate();
+            toolHost.repaint();
+            revalidate();
+        }
+        updateInputState();
+        scrollToBottom();
+    }
+
+    private List<ToolCallDto> normalizeToolCalls(List<ToolCallDto> rawCalls) {
+        List<ToolCallDto> result = new ArrayList<>();
+        if (rawCalls == null) {
+            return result;
+        }
+        for (ToolCallDto raw : rawCalls) {
+            if (raw == null || raw.command() == null || raw.command().isBlank()) {
+                continue;
+            }
+            String id = raw.id() == null || raw.id().isBlank()
+                    ? "call_" + UUID.randomUUID().toString().substring(0, 8) : raw.id();
+            String name = raw.name() == null || raw.name().isBlank() ? "run_command" : raw.name();
+            String explanation = raw.explanation() == null ? "" : raw.explanation();
+            result.add(new ToolCallDto(id, name, raw.command(), explanation));
+        }
+        return result;
+    }
+
+    private void executePending(PendingTool pending) {
+        if (pending.done || executingTool || requestInFlight) {
+            return;
+        }
+        long gen = generation;
+        String sessionId = pending.sessionId;
+        if (!workspace.hasSession(sessionId)) {
+            String msg = "发起该命令的 SSH 会话已断开，命令未执行。";
+            pending.done = true;
+            pending.resultContent = "执行失败：" + msg;
+            pending.resultError = true;
+            pending.card.setResult(false, "执行失败", msg, true, "会话已断开");
+            checkBatchComplete();
+            return;
+        }
+        executingTool = true;
+        pending.card.setExecuting();
+        // Bring the shell tab to the front so the live execution is visible.
+        workspace.revealSession(sessionId);
+        updateInputState();
+        SwingWorker<ExecResult, Void> worker = new SwingWorker<>() {
+            @Override
+            protected ExecResult doInBackground() {
+                return context.sessions.exec(sessionId, pending.call.command(), null);
+            }
+
+            @Override
+            protected void done() {
+                if (gen != generation) {
+                    return;
+                }
+                executingTool = false;
+                pending.done = true;
+                try {
+                    ExecResult result = get();
+                    boolean failed = result.exitCode() != 0 || result.timedOut();
+                    String badge;
+                    if (result.timedOut()) {
+                        badge = "执行超时 · " + result.durationMs() + " ms";
+                    } else if (failed) {
+                        badge = "执行失败 · exit " + result.exitCode() + " · " + result.durationMs() + " ms";
+                    } else {
+                        badge = "已执行 · exit 0 · " + result.durationMs() + " ms";
+                    }
+                    pending.resultContent = historyText(result);
+                    pending.resultError = failed;
+                    String output = result.output() == null || result.output().isBlank() ? "（无输出）" : result.output();
+                    String note = result.timedOut() ? "命令执行超时，已终止。"
+                            : (result.truncated() ? "输出过长，已截断（AI 收到的内容与界面一致）。" : null);
+                    pending.card.setResult(!failed, badge, output, failed, note);
+                } catch (Exception ex) {
+                    String msg = friendlyError(ex);
+                    pending.resultContent = "执行失败：" + msg;
+                    pending.resultError = true;
+                    pending.card.setResult(false, "执行失败", msg, true, null);
+                }
+                updateInputState();
+                checkBatchComplete();
+            }
+        };
+        worker.execute();
+    }
+
+    private void rejectPending(PendingTool pending) {
+        if (pending.done) {
+            return;
+        }
+        pending.done = true;
+        pending.resultContent = "用户拒绝了该命令，命令没有执行。";
+        pending.resultError = true;
+        pending.card.setRejected();
+        checkBatchComplete();
+    }
+
+    private void checkBatchComplete() {
+        if (batch.isEmpty()) {
+            updateInputState();
+            return;
+        }
+        for (PendingTool p : batch) {
+            if (!p.done) {
+                updateInputState();
+                return;
+            }
+        }
+        List<PendingTool> finished = new ArrayList<>(batch);
+        batch.clear();
+        awaitingApproval = false;
+        String preferredSession = finished.get(0).sessionId;
+        for (PendingTool p : finished) {
+            String content = p.resultContent == null ? "" : p.resultContent;
+            history.add(ChatTurnDto.tool(p.call.id(), p.call.name(), content, p.resultError));
+        }
+        updateInputState();
+        requestAi(preferredSession);
+    }
+
+    private String historyText(ExecResult result) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("exit code: ").append(result.exitCode()).append('\n');
+        if (result.timedOut()) {
+            sb.append("timed out: true\n");
+        }
+        if (result.truncated()) {
+            sb.append("output truncated: true\n");
+        }
+        String output = result.output();
+        sb.append(output == null || output.isEmpty() ? "(no output)" : output);
+        return sb.toString();
+    }
+
+    // ---- Rendering helpers -----------------------------------------------------------------
+
+    private void hideEmptyPanel() {
+        if (emptyPanel.getParent() == messages) {
+            messages.remove(emptyPanel);
+        }
+    }
+
+    private void addUserMessage(String text) {
+        CardPanel bubble = Widgets.card(new Color(0x12233e), new Color(0x21395c), 14);
+        bubble.setLayout(new BorderLayout());
+        bubble.setBorder(BorderFactory.createEmptyBorder(9, 12, 9, 12));
+        MarkdownView view = new MarkdownView(text);
+        view.setAlignmentX(Component.LEFT_ALIGNMENT);
+        bubble.add(view, BorderLayout.CENTER);
+        messages.add(fullWidth(bubble, 0, 12));
+        messages.revalidate();
+        messages.repaint();
+        scrollToBottom();
+    }
+
+    private void addAssistantMessage(String content, boolean noTools, String model, JPanel toolHost) {
+        JPanel row = Widgets.transparent(new BorderLayout(9, 0));
+
+        JPanel avatarWrap = Widgets.transparent(new BorderLayout());
+        JComponent avatar = Widgets.iconTile(Icons.of("sparkles", 14, Theme.INDIGO),
+                Theme.alpha(Theme.INDIGO, 28), 26);
+        avatarWrap.add(avatar, BorderLayout.NORTH);
+        row.add(avatarWrap, BorderLayout.WEST);
+
+        JPanel column = Widgets.transparent(null);
+        column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+        column.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        if (content != null && !content.isBlank()) {
+            MarkdownView view = new MarkdownView(content);
+            view.setAlignmentX(Component.LEFT_ALIGNMENT);
+            column.add(fullWidth(view, 1, noTools ? 0 : 4));
+        } else if (noTools) {
+            JLabel empty = Widgets.label("（AI 未返回内容）", 12.5f, Theme.TEXT_MUTED);
+            column.add(fullWidth(empty, 2, 0));
+        } else {
+            JLabel lead = Widgets.label("请求执行以下命令：", 12.5f, Theme.TEXT_SOFT);
+            column.add(fullWidth(lead, 1, 2));
+        }
+        column.add(toolHost);
+        row.add(column, BorderLayout.CENTER);
+
+        messages.add(fullWidth(row, 0, 12));
+        messages.revalidate();
+        messages.repaint();
+    }
+
+    private void addSystemNotice(String message, Runnable retry) {
+        CardPanel notice = Widgets.card(new Color(0x2a141a), new Color(0x5b2730), 12);
+        notice.setLayout(new BorderLayout(8, 0));
+        notice.setBorder(BorderFactory.createEmptyBorder(9, 10, 9, 10));
+        JPanel iconWrap = Widgets.transparent(new BorderLayout());
+        iconWrap.add(new JLabel(Icons.of("alert", 15, Theme.RED)), BorderLayout.NORTH);
+        notice.add(iconWrap, BorderLayout.WEST);
+        JTextArea text = Widgets.wrapped(message, Theme.ui(12.5f), new Color(0xf6c9c9), 34, 6);
+        notice.add(text, BorderLayout.CENTER);
+        if (retry != null) {
+            JButton retryBtn = Widgets.linkButton("重试", Theme.ACCENT);
+            retryBtn.addActionListener(e -> {
+                notice.setVisible(false);
+                retry.run();
+            });
+            JPanel wrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+            wrap.add(retryBtn);
+            notice.add(wrap, BorderLayout.EAST);
+        }
+        messages.add(fullWidth(notice, 0, 12));
+        messages.revalidate();
+        messages.repaint();
+    }
+
+    private void showThinking() {
+        if (thinkingShown) {
+            return;
+        }
+        thinkingShown = true;
+        JPanel row = Widgets.transparent(new BorderLayout(9, 0));
+        JPanel avatarWrap = Widgets.transparent(new BorderLayout());
+        avatarWrap.add(Widgets.iconTile(Icons.of("sparkles", 14, Theme.INDIGO),
+                Theme.alpha(Theme.INDIGO, 28), 26), BorderLayout.NORTH);
+        row.add(avatarWrap, BorderLayout.WEST);
+        JLabel label = Widgets.label("AI 正在思考", 12.5f, Theme.TEXT_MUTED);
+        row.add(label, BorderLayout.CENTER);
+        int[] dots = {0};
+        thinkingTimer = new Timer(380, e -> {
+            dots[0] = (dots[0] + 1) % 4;
+            label.setText("AI 正在思考" + ".".repeat(dots[0]));
+        });
+        thinkingTimer.start();
+        thinkingRow = fullWidth(row, 4, 12);
+        messages.add(thinkingRow);
+        messages.revalidate();
+        messages.repaint();
+    }
+
+    private void hideThinking() {
+        if (thinkingTimer != null) {
+            thinkingTimer.stop();
+            thinkingTimer = null;
+        }
+        if (thinkingRow != null) {
+            messages.remove(thinkingRow);
+            thinkingRow = null;
+        }
+        thinkingShown = false;
+        messages.revalidate();
+        messages.repaint();
+    }
+
+    private void scrollToBottom() {
+        SwingUtilities.invokeLater(() -> {
+            JScrollBar bar = scroll.getVerticalScrollBar();
+            bar.setValue(bar.getMaximum());
+        });
+        Timer later = new Timer(70, e -> {
+            JScrollBar bar = scroll.getVerticalScrollBar();
+            bar.setValue(bar.getMaximum());
+        });
+        later.setRepeats(false);
+        later.start();
+    }
+
+    private static String friendlyError(Throwable ex) {
+        Throwable current = ex;
+        if (current instanceof ExecutionException && current.getCause() != null) {
+            current = current.getCause();
+        }
+        while (!(current instanceof ApiException) && current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        String msg = current.getMessage();
+        if (msg == null || msg.isBlank()) {
+            msg = current.getClass().getSimpleName();
+        }
+        return msg;
+    }
+
+    /** Wraps a component with a bottom gap and makes it stretch horizontally in a BoxLayout. */
+    private static JComponent fullWidth(JComponent component, int top, int bottom) {
+        JPanel wrap = new JPanel(new BorderLayout()) {
+            @Override
+            public Dimension getMaximumSize() {
+                Dimension pref = getPreferredSize();
+                return new Dimension(Integer.MAX_VALUE, pref.height);
+            }
+        };
+        wrap.setOpaque(false);
+        wrap.setBorder(BorderFactory.createEmptyBorder(top, 0, bottom, 0));
+        wrap.add(component, BorderLayout.CENTER);
+        wrap.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return wrap;
+    }
+
+    private static int estimateLines(String text, int charsPerLine) {
+        if (text == null || text.isEmpty()) {
+            return 1;
+        }
+        int lines = 0;
+        int perLine = Math.max(8, charsPerLine);
+        for (String raw : text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1)) {
+            lines += Math.max(1, (int) Math.ceil(Widgets.displayWidth(raw) / (double) perLine));
+        }
+        return Math.max(1, lines);
+    }
+
+    /** Monospace output/command area that becomes scrollable when taller than maxRows. */
+    private static JComponent scrollableText(String text, Font font, Color color, int charsPerLine, int maxRows) {
+        String value = text == null ? "" : text;
+        int lines = estimateLines(value, charsPerLine);
+        int visible = Math.min(lines, maxRows);
+        JTextArea area = Widgets.wrapped(value, font, color, charsPerLine, visible);
+        if (lines <= maxRows) {
+            return area;
+        }
+        JScrollPane sp = new JScrollPane(area);
+        sp.setBorder(null);
+        sp.setOpaque(false);
+        sp.getViewport().setOpaque(false);
+        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        Widgets.styleScrollBar(sp.getVerticalScrollBar());
+        int rowH = area.getFontMetrics(font).getHeight();
+        int height = rowH * maxRows + 6;
+        sp.setPreferredSize(new Dimension(120, height));
+        sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        sp.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return sp;
+    }
+
+    // ---- Pending tool state & approval card ------------------------------------------------
+
+    private final class PendingTool {
+        final ToolCallDto call;
+        final String sessionId;
+        ToolCardView card;
+        boolean done;
+        String resultContent = "";
+        boolean resultError;
+
+        PendingTool(ToolCallDto call, String sessionId) {
+            this.call = call;
+            this.sessionId = sessionId;
+        }
+    }
+
+    private final class ToolCardView extends CardPanel {
+        private final PendingTool pending;
+        private final JPanel badgeWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        private final JPanel actionsRow = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        private final JPanel inner = Widgets.transparent(null);
+        private final JButton executeBtn;
+        private final JButton rejectBtn;
+
+        ToolCardView(PendingTool pending) {
+            super(new BorderLayout(), new Color(0x0c1628), new Color(0x22344f), 12);
+            this.pending = pending;
+            setBorder(BorderFactory.createEmptyBorder(8, 10, 10, 10));
+            inner.setLayout(new BoxLayout(inner, BoxLayout.Y_AXIS));
+            add(inner, BorderLayout.CENTER);
+
+            JPanel header = Widgets.transparent(new BorderLayout());
+            JPanel titleBox = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 5, 0));
+            titleBox.add(new JLabel(Icons.of("terminal", 13, Theme.INDIGO)));
+            titleBox.add(Widgets.boldLabel("请求执行命令", 11.5f, new Color(0xa5b4fc)));
+            header.add(titleBox, BorderLayout.WEST);
+            header.add(badgeWrap, BorderLayout.EAST);
+            setStatus("等待批准", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
+            inner.add(fullWidth(header, 0, 6));
+
+            // Command block
+            CardPanel cmdCard = Widgets.card(new Color(0x080e1a), new Color(0x1a2b44), 9);
+            cmdCard.setLayout(new BorderLayout());
+            cmdCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+            String cmd = "$ " + pending.call.command();
+            JComponent cmdText = scrollableText(cmd, Theme.mono(12.5f), Theme.TEXT, 36, 8);
+            cmdCard.add(cmdText, BorderLayout.CENTER);
+            inner.add(fullWidth(cmdCard, 0, 7));
+
+            // Explanation
+            String explanation = pending.call.explanation();
+            if (explanation != null && !explanation.isBlank()) {
+                JTextArea exp = Widgets.wrapped(explanation, Theme.ui(12.5f), Theme.TEXT_SOFT, 33, 7);
+                inner.add(fullWidth(exp, 0, 7));
+            }
+
+            // Actions
+            rejectBtn = Widgets.dangerButton("拒绝", Icons.of("x", 11, Theme.RED));
+            rejectBtn.setToolTipText("拒绝执行该命令，并把结果告诉 AI");
+            executeBtn = Widgets.successButton("执行", Icons.of("play", 11, new Color(0x03170f)));
+            executeBtn.setToolTipText("批准并在当前打开的终端中执行该命令");
+            rejectBtn.addActionListener(e -> rejectPending(pending));
+            executeBtn.addActionListener(e -> executePending(pending));
+            actionsRow.add(rejectBtn);
+            actionsRow.add(executeBtn);
+            inner.add(fullWidth(actionsRow, 0, 0));
+        }
+
+        void setStatus(String text, Color fg, Color bg) {
+            badgeWrap.removeAll();
+            badgeWrap.add(Widgets.badge(text, fg, bg));
+            badgeWrap.revalidate();
+            badgeWrap.repaint();
+        }
+
+        void setExecuting() {
+            setStatus("正在执行…", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
+            executeBtn.setEnabled(false);
+            rejectBtn.setEnabled(false);
+        }
+
+        void setRejected() {
+            setStatus("已拒绝", Theme.TEXT_MUTED, new Color(0x1a2438));
+            actionsRow.setVisible(false);
+            inner.revalidate();
+            inner.repaint();
+            revalidate();
+        }
+
+        void setResult(boolean ok, String badge, String output, boolean error, String note) {
+            Color accent = ok ? Theme.GREEN : Theme.RED;
+            setStatus(badge, accent, Theme.alpha(accent, 30));
+            actionsRow.setVisible(false);
+
+            CardPanel outCard = Widgets.card(new Color(0x080e1a), error ? new Color(0x3a2028) : new Color(0x1a2b44), 9);
+            outCard.setLayout(new BorderLayout(0, 4));
+            outCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+            if (note != null && !note.isBlank()) {
+                outCard.add(Widgets.label(note, 11.5f, error ? new Color(0xfca5a5) : Theme.TEXT_MUTED),
+                        BorderLayout.NORTH);
+            }
+            String display = output == null ? "" : output;
+            if (display.length() > 3000) {
+                display = display.substring(0, 3000) + "\n…[界面仅显示前 3000 个字符，完整结果已提供给 AI]";
+            }
+            if (display.isBlank()) {
+                display = "（无输出）";
+            }
+            Color outColor = error ? new Color(0xfca5a5) : new Color(0xc6d4e6);
+            outCard.add(scrollableText(display, Theme.mono(11.5f), outColor, 38, 12), BorderLayout.CENTER);
+            inner.add(fullWidth(outCard, 2, 0));
+            inner.revalidate();
+            inner.repaint();
+            revalidate();
+            repaint();
+        }
+    }
+}

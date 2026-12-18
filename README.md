@@ -1,0 +1,122 @@
+# Lshell
+
+Lshell 是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工作台，集成了 SSH 连接管理、交互式终端、AI 助手（命令审批后执行）以及终端命令智能补全。所有数据与凭据都保存在本机，不依赖后端服务或浏览器。
+
+## 功能特性
+
+- **SSH 连接管理**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`；支持从 `~/.ssh/config` 导入主机（自动跳过通配符与 `Match` 块并去重）。
+- **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示。
+- **主机密钥校验**：每个工作区独立维护 `known_hosts`。支持“首次信任”（自动保存新主机密钥）和“严格校验”两种策略；主机密钥发生变化时始终拒绝连接。
+- **AI 助手（OpenAI 兼容接口 / Anthropic Messages API）**：
+  - 支持配置多个模型供应商，API Key 使用 **AES-256-GCM** 加密后保存在本机。
+  - 支持“测试连接”“获取模型”并自动合并模型列表，可分别为对话模型与命令补全模型配置路由；补全模型留空时跟随对话模型。
+  - AI 只能提出待执行命令（`run_command`），**必须由用户点击“执行”批准后才会运行**，也可以点击“拒绝”把拒绝结果反馈给 AI。
+  - 批准后的命令会**直接输入到当前打开的交互式 Shell 中执行**，终端里能实时看到命令与执行过程；同时自动捕获干净的命令输出与退出码回传给 AI 继续分析。
+- **底部命令输入框**：Enter 发送到当前终端标签页，输入停顿后调用补全模型给出行内 Ghost 补全提示（按 `Tab` 接受），支持 `↑` / `↓` 浏览历史命令。
+- **界面语言**：全部界面与提示均为中文。
+
+## 环境要求
+
+- JDK 21（项目自带 Maven Wrapper `mvnw` / `mvnw.cmd`，无需安装 Maven）
+- 可用的 SSH 服务器
+- 可选：OpenAI 兼容接口（如 Ollama、DeepSeek、OpenAI 等）或 Anthropic API，用于 AI 对话与补全
+
+## 构建与运行
+
+Windows（PowerShell / CMD）：
+
+```powershell
+# 运行全部单元测试并打包可执行 jar
+.\mvnw.cmd package
+
+# 仅运行测试
+.\mvnw.cmd test
+
+# 启动桌面客户端（默认使用当前用户主目录下的 ~/.lshell 作为数据目录）
+java -jar target\lshell.jar
+```
+
+macOS / Linux：
+
+```bash
+./mvnw package
+java -jar target/lshell.jar
+```
+
+打包产物为 `target/lshell.jar`（可执行 shade jar，包含全部依赖）。
+
+### Windows 安装程序（.exe）
+
+项目提供基于 **jpackage + Inno Setup 6** 的安装包构建脚本：
+
+```powershell
+# 需要 JDK 21（含 jpackage）和 Inno Setup 6（ISCC.exe 在 PATH 中，或设置 ISCC 环境变量）
+.\installer\build-installer.ps1
+```
+
+脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
+
+```
+dist\Lshell-Setup-0.1.0.exe
+```
+
+安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
+
+### 配置项
+
+通过 JVM 系统属性或环境变量配置：
+
+| 系统属性 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `lshell.dataDir` | `LSHELL_DATA_DIR` | `${user.home}/.lshell` | 本地数据目录 |
+| `lshell.connectTimeoutMs` | `LSHELL_CONNECT_TIMEOUT_MS` | `12000` | SSH 连接超时（毫秒） |
+| `lshell.execDefaultTimeoutSeconds` | `LSHELL_EXEC_TIMEOUT_SECONDS` | `60` | AI 批准的命令执行超时（秒），超时会向终端发送 Ctrl+C 中断 |
+
+示例：
+
+```powershell
+$env:LSHELL_DATA_DIR = "D:\lshell-data"
+java -Dfile.encoding=UTF-8 -jar target\lshell.jar
+```
+
+## 安装与卸载（Windows 安装包）
+
+1. 双击运行 `Lshell-Setup-x.y.z.exe`，按中文向导完成安装（默认安装到当前用户目录，无需管理员权限）。
+2. 安装完成后可从开始菜单或桌面快捷方式启动 `Lshell`。
+3. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
+
+## 数据与安全
+
+数据目录默认是 `~/.lshell`（macOS/Linux 下权限受限），包含：
+
+- `lshell.json`：连接、供应商与路由配置。连接密码 / 私钥口令 / 供应商 API Key 均以 `enc:v1:<Base64>` 形式加密存储，不保存明文。
+- `master.key`：32 字节随机主密钥（AES-256-GCM），首次使用时自动生成。**请勿泄露或随意删除**；若主密钥丢失或更换，已保存的密码与 API Key 将无法解密，需要重新填写。
+- `known_hosts`：本工作区信任的 SSH 主机密钥。
+
+更新连接或供应商时密钥字段的语义：留空（`null`）表示保留原值，传入空字符串 `""` 表示清除，非空字符串表示替换。
+
+## 使用说明
+
+1. **连接服务器**：点击左侧“新建连接”，填写连接名称、主机地址、用户名与密码（端口留空默认 `22`），保存并连接后会在中间区域打开终端标签页。
+2. **配置 AI 模型**：点击左下角/右上角的“配置”（或“配置 AI 模型”），在“模型供应商”中添加供应商，例如：
+   - Ollama（OpenAI 兼容）：`Base URL` 填 `http://<host>:11434/v1`，API Key 留空，点击“获取模型”；
+   - DeepSeek / OpenAI / Anthropic 等按对应协议填写 Base URL 与 API Key。
+   - 然后在“路由设置”中选择对话模型与命令补全模型并保存。
+3. **AI 助手对话与审批**：右侧 AI 面板在存在已连接的终端会话后可用。发送需求后，AI 会给出命令卡片；点击“执行”后命令会直接在当前打开的 Shell 中逐字可见地运行，卡片与终端实时展示过程，执行完成后 AI 会基于输出继续总结；点击“拒绝”则不会执行该命令并告知 AI。
+4. **命令补全**：在底部命令输入框输入命令前缀（例如 `uname -`），等待片刻出现灰色 Ghost 补全提示后按 `Tab` 接受，再按 `Enter` 发送到当前终端；`↑` / `↓` 可翻阅最近命令历史。
+5. **导入 SSH Config**：点击左侧导入按钮可从 `~/.ssh/config` 批量导入主机配置。
+
+## 测试
+
+单元测试位于 `src/test/java`，覆盖：
+
+- `SecretCipher`：AES-256-GCM 加解密、随机 IV、主密钥持久化与错误密钥失败；
+- `SshConfigParser` 与 `ConnectionService`：配置解析、连接校验、密码加密落盘、密钥更新语义与回滚、SSH Config 导入去重；
+- `ProviderService`：供应商校验与 URL 规范化、模型合并、API Key 加密、自动路由、路由校验与清理、连接测试与错误翻译；
+- `KnownHostsRepository`：首次信任持久化、严格模式、主机密钥变更拒绝与条目删除；
+- `CompletionPostProcessor` 与 `ShellCommandCapture`：补全后处理、交互式 Shell 中隐藏包装文本、实时输出过滤、退出码与输出解析、超时与截断；
+- `OpenAiCompatibleClient`、`AnthropicClient`、`AiService`：请求/响应解析、工具调用历史、错误响应、模型列表、补全路由回退等（使用本地 `HttpServer` 模拟服务）。
+
+```powershell
+.\mvnw.cmd test
+```
