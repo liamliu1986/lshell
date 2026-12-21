@@ -14,6 +14,7 @@ import com.lshell.dto.AiDtos.ChatResponse;
 import com.lshell.dto.AiDtos.ChatTurnDto;
 import com.lshell.dto.AiDtos.CompleteRequest;
 import com.lshell.dto.AiDtos.CompleteResponse;
+import com.lshell.dto.AiDtos.CompletionSuggestion;
 import com.lshell.dto.AiDtos.ToolCallDto;
 import com.lshell.dto.AiDtos.Usage;
 import com.lshell.dto.ProviderDtos.ProviderRuntime;
@@ -27,7 +28,7 @@ public class AiService {
 
     private static final int MAX_HISTORY_CHARS = 300_000;
     private static final int CHAT_MAX_TOKENS = 2048;
-    private static final int COMPLETION_MAX_TOKENS = 96;
+    private static final int COMPLETION_MAX_TOKENS = 800;
 
     private final AppStore store;
     private final ProviderService providers;
@@ -71,16 +72,16 @@ public class AiService {
 
     public CompleteResponse complete(CompleteRequest request) {
         if (request == null || request.input() == null || request.input().isBlank()) {
-            return new CompleteResponse("", null);
+            return new CompleteResponse(List.of(), null);
         }
         String input = request.input();
         int cursor = request.cursor() == null ? input.length() : request.cursor();
         if (input.isBlank() || cursor != input.length() || input.contains("\n") || input.contains("\r")) {
-            return new CompleteResponse("", null);
+            return new CompleteResponse(List.of(), null);
         }
         ResolvedRoute route = resolveCompletionRoute();
         if (route == null) {
-            return new CompleteResponse("", null);
+            return new CompleteResponse(List.of(), null);
         }
         SessionInfo info = null;
         if (request.sessionId() != null && !request.sessionId().isBlank()) {
@@ -95,8 +96,8 @@ public class AiService {
         AiChatResult result = clients.forProtocol(route.runtime().protocol())
                 .chat(route.runtime(), route.model(), systemPrompt,
                         List.of(new ChatTurn("user", userPrompt)), false, COMPLETION_MAX_TOKENS, 0.1);
-        String suggestion = CompletionPostProcessor.process(input, cursor, result.content());
-        return new CompleteResponse(suggestion, route.model());
+        List<CompletionSuggestion> suggestions = CompletionPostProcessor.process(input, cursor, result.content());
+        return new CompleteResponse(suggestions, route.model());
     }
 
     private ResolvedRoute resolveChatRoute() {

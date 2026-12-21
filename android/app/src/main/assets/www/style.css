@@ -89,28 +89,28 @@ a { color: var(--accent); }
 .status-detail { color: var(--text-muted); font-size: 12.5px; line-height: 1.6; max-width: 320px; word-break: break-word; }
 .status-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; justify-content: center; }
 
-/* ---- Composer ---- */
-.composer { flex-shrink: 0; background: var(--bg-panel); border-top: 1px solid var(--border); padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
-.composer-row { display: flex; align-items: center; gap: 8px; }
-.prompt-chip { width: 32px; height: 36px; border-radius: 10px; background: #0d1b2f; border: 1px solid #1d3350; color: var(--accent); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-weight: 700; flex-shrink: 0; }
-#cmd-input { flex: 1; min-width: 0; height: 38px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 10px; padding: 0 11px; font-family: var(--mono); font-size: 13.5px; color: var(--text); outline: none; }
-#cmd-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(34, 211, 238, .16); }
-#cmd-input:disabled { opacity: .55; }
-#cmd-input::placeholder { color: var(--text-faint); font-family: var(--ui); }
+/* ---- Terminal AI completion overlay ---- */
 .send-btn { width: 40px; height: 38px; border: none; border-radius: 10px; background: var(--accent); color: #04121f; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .send-btn:disabled { background: #15263a; color: #4a5f7c; }
 .send-btn.small { width: 32px; height: 28px; border-radius: 8px; }
 .send-btn:active:not(:disabled) { background: var(--accent-bright); }
-.composer-hints { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; color: var(--text-faint); font-size: 10.5px; line-height: 1.4; }
-.composer-hints span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-state { flex-shrink: 0; color: var(--text-faint); }
-.composer-state.active { color: var(--accent); }
-.ghost-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 6px 8px; background: #0c1c30; border: 1px solid #23415f; border-radius: 10px; }
-.ghost-tag { font-size: 10.5px; color: var(--accent); background: rgba(34, 211, 238, .12); padding: 2px 6px; border-radius: 6px; flex-shrink: 0; }
-.ghost-text { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; color: #9db0ca; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ghost-text .ghost-more { color: var(--accent-bright); }
-.ghost-accept { border: 1px solid #2b5a78; background: #12314a; color: var(--accent-bright); border-radius: 8px; padding: 4px 8px; font-size: 11.5px; flex-shrink: 0; }
-.key-cap { font-family: var(--mono); font-size: 10px; background: #1a2c46; border: 1px solid #2e4568; border-radius: 4px; padding: 0 3px; margin-left: 2px; color: #b6c7de; }
+.term-completion { position: absolute; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-height: 62%; overflow-y: auto; background: rgba(11, 20, 36, .97); border: 1px solid #2a4660; border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); z-index: 6; padding: 8px; -webkit-overflow-scrolling: touch; }
+.tc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 0 2px; }
+.tc-title { color: var(--accent-bright); font-weight: 700; font-size: 12px; flex-shrink: 0; }
+.tc-status { flex: 1; min-width: 0; color: var(--text-faint); font-size: 10.5px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-close { width: 26px; height: 26px; border: none; border-radius: 8px; background: #15243c; color: var(--text-muted); font-size: 12px; flex-shrink: 0; }
+.tc-msg { color: var(--text-muted); font-size: 12px; padding: 8px 4px; line-height: 1.5; }
+.tc-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 9px; padding: 6px 7px; min-height: 34px; }
+.tc-row + .tc-row { margin-top: 3px; }
+.tc-row.selected, .tc-row:active { background: rgba(34, 211, 238, .11); border-color: rgba(34, 211, 238, .45); }
+.tc-num { width: 20px; height: 20px; border-radius: 6px; background: #15243c; color: var(--text-muted); font-family: var(--mono); font-size: 10.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.tc-row.selected .tc-num { background: rgba(34, 211, 238, .22); color: var(--accent-bright); }
+.tc-cmd { display: block; flex: 0 0 auto; min-width: 0; font-family: var(--mono); font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-prefix { color: var(--text-muted); }
+.tc-suffix { color: var(--accent-bright); font-weight: 700; }
+.tc-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tc-desc { color: var(--text-muted); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-row.selected .tc-desc { color: var(--text-soft, var(--text-muted)); }
 
 /* ---- Buttons ---- */
 .btn { border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); border-radius: 9px; padding: 8px 13px; font-size: 13px; font-weight: 600; white-space: nowrap; }

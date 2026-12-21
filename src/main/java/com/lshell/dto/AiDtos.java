@@ -74,6 +74,16 @@ public final class AiDtos {
     ) {
     }
 
-    public record CompleteResponse(String suggestion, String model) {
+    public record CompletionSuggestion(String suffix, String description) {
+        public CompletionSuggestion {
+            suffix = suffix == null ? "" : suffix;
+            description = description == null ? "" : description.strip();
+        }
+    }
+
+    public record CompleteResponse(List<CompletionSuggestion> suggestions, String model) {
+        public CompleteResponse {
+            suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
+        }
     }
 }

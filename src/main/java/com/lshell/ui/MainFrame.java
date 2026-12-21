@@ -46,8 +46,8 @@ import java.util.concurrent.ExecutionException;
 
 /**
  * Main desktop window: connection sidebar on the left, tabbed SSH terminal
- * workspace with the smart command composer in the center, and the approval-
- * gated AI assistant on the right. Toasts float above everything.
+ * workspace in the center, and the approval-gated AI assistant on the right.
+ * Toasts float above everything.
  */
 public class MainFrame extends JFrame {
 
@@ -55,7 +55,6 @@ public class MainFrame extends JFrame {
     private final ToastStack toasts = new ToastStack();
     private final ConnectionSidebar sidebar;
     private final TerminalWorkspace workspace;
-    private final ComposerPanel composer;
     private final AiChatPanel chatPanel;
     private final DesktopUpdateService updateService = new DesktopUpdateService();
     private boolean updateChecking;
@@ -94,16 +93,14 @@ public class MainFrame extends JFrame {
         sidebar.setOnEdit(this::editConnection);
         sidebar.setOnDelete(this::deleteConnection);
 
-        // ---- Center workspace + composer + dashboard / file manager ----
+        // ---- Center workspace + dashboard / file manager ----
         workspace = new TerminalWorkspace(context, this::newConnection, this::importConnections);
-        composer = new ComposerPanel(context, workspace, toasts);
         dashboardPanel = new SystemDashboardPanel(context, workspace);
         filePanel = new FileManagerPanel(context, workspace, toasts);
         JPanel terminalCard = new JPanel(new BorderLayout());
         terminalCard.setOpaque(true);
         terminalCard.setBackground(Theme.BG_ROOT);
         terminalCard.add(workspace, BorderLayout.CENTER);
-        terminalCard.add(composer, BorderLayout.SOUTH);
 
         viewDeck = new JPanel(viewLayout);
         viewDeck.setOpaque(true);
@@ -506,7 +503,6 @@ public class MainFrame extends JFrame {
     private void onActiveSessionChanged() {
         ConnectionDto active = workspace.activeConnection();
         sidebar.setActiveConnectionId(active == null ? null : active.id());
-        composer.refreshAvailability();
         chatPanel.refreshSessionState();
         SshTerminalSession session = workspace.activeSession();
         boolean hasSession = session != null;
@@ -552,7 +548,6 @@ public class MainFrame extends JFrame {
 
     private void shutdown() {
         try {
-            composer.dispose();
             chatPanel.dispose();
             workspace.closeAll();
             context.shutdown();

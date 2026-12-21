@@ -45,7 +45,7 @@ import java.util.Set;
  *   "format": "lshell-connections",
  *   "version": 1,
  *   "exportedAt": "2026-12-18T15:20:00Z",
- *   "source": "Lshell 0.1.8",
+ *   "source": "Lshell 0.1.9",
  *   "folders": ["生产环境", "生产环境/电商"],
  *   "connections": [
  *     {

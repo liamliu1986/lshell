@@ -79,11 +79,22 @@ const state = {
     termBuffers: new Map(),
     closedSessions: new Set(),
     recentCommands: [],
-    ghost: '',
-    ghostSeq: 0,
-    ghostTimer: null,
     settingsTab: 'providers',
     view: 'terminal'
+};
+
+const completion = {
+    seq: 0,
+    pending: false,
+    visible: false,
+    suggestions: [],
+    prefix: '',
+    selected: -1,
+    idleTimer: null,
+    messageTimer: null,
+    pollTimer: null,
+    lastInput: '',
+    suppressUntil: 0
 };
 
 const dash = {
@@ -304,6 +315,7 @@ window.__transferEvent = function (json) {
 };
 
 window.__handleBack = function () {
+    if (completion.visible) { hideTerminalCompletion(); return true; }
     if ($('#modal-root').innerHTML.trim()) { closeModal(); return true; }
     if (openPanelId) { closePanels(); return true; }
     if (state.view && state.view !== 'terminal') { setSessionView('terminal'); return true; }
@@ -350,6 +362,7 @@ function showWelcome() {
 }
 
 function showConnecting(conn) {
+    hideTerminalCompletion();
     hideSessionTools();
     $('#welcome').classList.add('hidden');
     $('#terminal-host').classList.add('hidden');
@@ -362,6 +375,7 @@ function showConnecting(conn) {
 }
 
 function showConnError(conn, message) {
+    hideTerminalCompletion();
     hideSessionTools();
     $('#welcome').classList.add('hidden');
     $('#terminal-host').classList.add('hidden');
@@ -380,6 +394,7 @@ function showConnError(conn, message) {
 }
 
 function disposeTerminal() {
+    stopTerminalCompletion();
     if (state.active && state.active.term) {
         try { state.active.term.dispose(); } catch (e) { /* ignore */ }
     }
@@ -417,6 +432,7 @@ function attachTerminal(info, conn) {
     term.onData(data => {
         if (!state.active || state.active.sessionId !== info.id) return;
         try { window.LshellNative.termInput(info.id, data); } catch (e) { /* ignore */ }
+        onTerminalInputData(data);
     });
     term.onResize(size => {
         try { window.LshellNative.termResize(info.id, size.cols, size.rows); } catch (e) { /* ignore */ }
@@ -436,8 +452,8 @@ function attachTerminal(info, conn) {
     setSessionView('terminal');
     resizeTerminal();
     updateConnectionHeader();
-    updateComposerState();
     updateAiInputState();
+    startTerminalCompletionPolling();
     refreshWelcome();
     setTimeout(resizeTerminal, 120);
     // Re-measure once the bundled Nerd Font has finished loading so glyphs get the right cell width.
@@ -468,7 +484,6 @@ async function connectTo(conn) {
     state.lastConnection = conn;
     showConnecting(conn);
     updateConnectionHeader();
-    updateComposerState();
     updateAiInputState();
     try {
         const info = await call('sessions.open', { connectionId: conn.id, cols: 100, rows: 32 });
@@ -485,7 +500,6 @@ async function connectTo(conn) {
         state.active = null;
         showConnError(conn, err.message || '连接失败');
         updateConnectionHeader();
-        updateComposerState();
         updateAiInputState();
     }
 }
@@ -497,7 +511,6 @@ function handleSessionClosed(sessionId) {
     disposeTerminal();
     hideSessionTools();
     updateConnectionHeader();
-    updateComposerState();
     updateAiInputState();
     const box = $('#conn-status');
     $('#welcome').classList.add('hidden');
@@ -544,122 +557,374 @@ function updateConnectionHeader() {
 }
 
 /* ============================================================================================
- * Composer + AI ghost completion
+ * In-terminal AI completion
  * ========================================================================================== */
-function updateComposerState() {
-    const live = !!liveSessionId();
-    const input = $('#cmd-input');
-    const send = $('#cmd-send');
-    input.disabled = !live;
-    send.disabled = !live;
-    input.placeholder = live ? '输入命令，Enter 发送到当前终端…' : '请先连接一台服务器…';
-    $('#composer-hint').textContent = live
-        ? 'Enter 发送到当前终端 · 输入停顿后由 AI 补全'
-        : '连接服务器后输入命令，Enter 发送到当前终端';
-    const st = $('#composer-state');
-    if (!live) {
-        st.textContent = '未连接';
-        st.className = 'composer-state';
-    } else if (state.ghost) {
-        st.textContent = '按 Tab 或点击“采纳”接受补全';
-        st.className = 'composer-state active';
-    } else {
-        st.textContent = 'AI 智能补全';
-        st.className = 'composer-state';
+function startTerminalCompletionPolling() {
+    stopTerminalCompletion();
+    completion.pollTimer = setInterval(pollTerminalInput, 140);
+}
+
+function stopTerminalCompletion() {
+    clearCompletionIdle();
+    if (completion.pollTimer) {
+        clearInterval(completion.pollTimer);
+        completion.pollTimer = null;
     }
-    if (!live) hideGhost();
+    hideTerminalCompletion();
+    completion.lastInput = '';
+    completion.suppressUntil = 0;
 }
 
-function hideGhost() {
-    state.ghost = '';
-    const row = $('#ghost-row');
-    if (row) row.classList.add('hidden');
-}
-
-function showGhost(suggestion) {
-    state.ghost = suggestion || '';
-    const row = $('#ghost-row');
-    if (!state.ghost) {
-        row.classList.add('hidden');
-        updateComposerState();
-        return;
+function clearCompletionIdle() {
+    if (completion.idleTimer) {
+        clearTimeout(completion.idleTimer);
+        completion.idleTimer = null;
     }
-    $('#ghost-text').textContent = state.ghost;
-    row.classList.remove('hidden');
-    updateComposerState();
 }
 
-function cancelCompletion() {
-    state.ghostSeq++;
-    if (state.ghostTimer) {
-        clearTimeout(state.ghostTimer);
-        state.ghostTimer = null;
+function hideTerminalCompletion() {
+    completion.seq++;
+    completion.pending = false;
+    completion.visible = false;
+    completion.suggestions = [];
+    completion.prefix = '';
+    completion.selected = -1;
+    if (completion.messageTimer) {
+        clearTimeout(completion.messageTimer);
+        completion.messageTimer = null;
     }
-    hideGhost();
-}
-
-function onComposerChanged() {
-    cancelCompletion();
-    const input = $('#cmd-input');
-    const value = input.value;
-    updateComposerState();
-    if (!liveSessionId() || !value.trim()) return;
-    const seq = ++state.ghostSeq;
-    state.ghostTimer = setTimeout(() => requestCompletion(seq), 450);
-}
-
-function requestCompletion(seq) {
-    const sessionId = liveSessionId();
-    const input = $('#cmd-input');
-    const value = input.value;
-    if (!sessionId || !value.trim() || seq !== state.ghostSeq) return;
-    if (input.selectionStart !== value.length) return;
-    call('ai.complete', {
-        input: value,
-        cursor: value.length,
-        sessionId,
-        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
-    }).then(resp => {
-        if (seq !== state.ghostSeq || input.value !== value || !liveSessionId()) return;
-        if (input.selectionStart !== input.value.length) return;
-        const suggestion = resp && resp.suggestion ? resp.suggestion : '';
-        if (suggestion) showGhost(suggestion); else hideGhost();
-    }).catch(() => {
-        if (seq === state.ghostSeq) hideGhost();
-    });
-}
-
-function acceptGhost() {
-    if (!state.ghost || !liveSessionId()) return;
-    const input = $('#cmd-input');
-    const suffix = state.ghost;
-    cancelCompletion();
-    input.value = input.value + suffix;
-    input.focus();
-    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ignore */ }
-    updateComposerState();
-}
-
-function sendComposerCommand() {
-    const input = $('#cmd-input');
-    const command = input.value;
-    if (!command || !command.trim()) return;
-    const sid = liveSessionId();
-    if (!sid) { toast('没有可用的 SSH 会话，请先连接一台服务器。', 'error'); return; }
-    cancelCompletion();
-    try {
-        window.LshellNative.termInput(sid, command + '\r');
-    } catch (e) {
-        toast('发送命令失败：' + (e.message || e), 'error');
-        return;
+    const el = $('#term-completion');
+    if (el) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
     }
+}
+
+function onTerminalInputData(data) {
+    if (completion.visible || completion.pending) hideTerminalCompletion();
+    if (data && (data.includes('\r') || data.includes('\n'))) {
+        const snap = readTerminalInput();
+        if (snap && snap.command.trim()) recordRecentCommand(snap.command);
+        clearCompletionIdle();
+        completion.lastInput = '';
+    }
+}
+
+function recordRecentCommand(command) {
     const trimmed = command.trim();
+    if (!trimmed) return;
     if (state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
         state.recentCommands.push(trimmed);
         if (state.recentCommands.length > 50) state.recentCommands.shift();
     }
-    input.value = '';
-    updateComposerState();
+}
+
+function pollTerminalInput() {
+    const sid = liveSessionId();
+    if (!sid || state.view !== 'terminal' || document.hidden) {
+        clearCompletionIdle();
+        if (completion.visible || completion.pending) hideTerminalCompletion();
+        completion.lastInput = '';
+        return;
+    }
+    const snap = readTerminalInput();
+    if (!snap || !snap.command.trim() || !snap.atEnd) {
+        clearCompletionIdle();
+        if (completion.visible || completion.pending) hideTerminalCompletion();
+        completion.lastInput = '';
+        return;
+    }
+    if (Date.now() < completion.suppressUntil) {
+        // Absorb the shell echo of an accepted prediction without starting a new idle timer.
+        clearCompletionIdle();
+        completion.lastInput = snap.command;
+        return;
+    }
+    if (snap.command !== completion.lastInput) {
+        clearCompletionIdle();
+        if (completion.visible || completion.pending) hideTerminalCompletion();
+        completion.lastInput = snap.command;
+        const expected = snap.command;
+        completion.idleTimer = setTimeout(() => {
+            completion.idleTimer = null;
+            if (liveSessionId() !== sid || state.view !== 'terminal') return;
+            const cur = readTerminalInput();
+            if (cur && cur.atEnd && cur.command === expected) requestCompletion();
+        }, 3000);
+    }
+}
+
+function readTerminalInput() {
+    try {
+        if (!state.active || !state.active.term) return null;
+        const buf = state.active.term.buffer.active;
+        const row = buf.baseY + buf.cursorY;
+        const col = buf.cursorX;
+        let startRow = row;
+        while (startRow > 0) {
+            const l = buf.getLine(startRow);
+            if (l && l.isWrapped) startRow--;
+            else break;
+        }
+        let before = '';
+        for (let r = startRow; r < row; r++) {
+            const l = buf.getLine(r);
+            if (l) before += l.translateToString(false);
+        }
+        const cur = buf.getLine(row);
+        const rowText = cur ? cur.translateToString(false) : '';
+        const c = Math.max(0, Math.min(col, rowText.length));
+        before += rowText.substring(0, c);
+        const after = rowText.substring(c);
+        return { command: extractShellCommand(before), atEnd: isIgnorableTail(after) };
+    } catch (e) {
+        return null;
+    }
+}
+
+function isIgnorableTail(text) {
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code === 32 || code === 9) continue;
+        const box = (code >= 0x2500 && code <= 0x257F) || (code >= 0xE0B0 && code <= 0xE0BF);
+        if (!box) return false;
+    }
+    return true;
+}
+
+function extractShellCommand(line) {
+    if (!line) return '';
+    // Two-line prompts (oh-my-posh / powerlevel10k / starship styles) often put
+    // the input row behind box-drawing corners such as "╰─ " or "└── ".
+    let leading = 0;
+    const isSpace = ch => ch === ' ' || ch === '\t';
+    while (leading < line.length && isSpace(line[leading])) leading++;
+    let boxEnd = leading;
+    while (boxEnd < line.length) {
+        const code = line.charCodeAt(boxEnd);
+        const box = (code >= 0x2500 && code <= 0x257F) || (code >= 0xE0B0 && code <= 0xE0BF);
+        if (!box) break;
+        boxEnd++;
+    }
+    if (boxEnd > leading) {
+        const rest = line.substring(boxEnd).replace(/^[ \t]+/, '');
+        if (rest.length && isPromptMarker(rest, 0, rest[0])) return extractShellCommand(rest);
+        return rest;
+    }
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (!isPromptMarker(line, i, ch)) continue;
+        let rest = line.substring(i + 1);
+        if (ch === '➜') rest = stripOhMyZshSegments(rest);
+        return rest.replace(/^[ \t]+/, '');
+    }
+    return '';
+}
+
+function stripOhMyZshSegments(rest) {
+    let value = rest.replace(/^[ \t]+/, '');
+    const gitEnd = value.lastIndexOf(') ');
+    let candidate = gitEnd >= 0 ? value.substring(gitEnd + 2).replace(/^[ \t]+/, '') : value;
+    if (candidate.startsWith('✗ ') || candidate.startsWith('✔ ')) {
+        candidate = candidate.substring(2).replace(/^[ \t]+/, '');
+    }
+    return candidate;
+}
+
+function isPromptMarker(line, index, ch) {
+    const atBoundary = index === line.length - 1 || line[index + 1] === ' ' || line[index + 1] === '\t';
+    if (!atBoundary) return false;
+    if ('$#%❯➜λ»›➤▸'.includes(ch)) return true;
+    if (ch === '>') {
+        if (line.toLowerCase().startsWith('ps ')) return true;
+        return /^[A-Za-z]:[\\/]/.test(line);
+    }
+    return false;
+}
+
+function showCompletionLoading() {
+    completion.suggestions = [];
+    completion.prefix = '';
+    completion.selected = -1;
+    const el = $('#term-completion');
+    if (!el) return;
+    el.innerHTML =
+        '<div class="tc-head"><span class="tc-title">✦ AI 补全预测</span>' +
+        '<span class="tc-status">正在生成…</span>' +
+        '<button class="tc-close" type="button" data-tc-close aria-label="关闭">✕</button></div>' +
+        '<div class="tc-msg">正在生成补全预测…</div>';
+    el.classList.remove('hidden');
+}
+
+function showCompletionMessage(message) {
+    completion.suggestions = [];
+    completion.prefix = '';
+    completion.selected = -1;
+    completion.visible = true;
+    const el = $('#term-completion');
+    if (!el) return;
+    el.innerHTML =
+        '<div class="tc-head"><span class="tc-title">✦ AI 补全预测</span>' +
+        '<span class="tc-status">Esc 关闭</span>' +
+        '<button class="tc-close" type="button" data-tc-close aria-label="关闭">✕</button></div>' +
+        '<div class="tc-msg">' + esc(message) + '</div>';
+    el.classList.remove('hidden');
+    if (completion.messageTimer) clearTimeout(completion.messageTimer);
+    completion.messageTimer = setTimeout(() => {
+        completion.messageTimer = null;
+        hideTerminalCompletion();
+    }, 2800);
+}
+
+function renderCompletionSuggestions() {
+    const el = $('#term-completion');
+    if (!el) return;
+    let html = '<div class="tc-head"><span class="tc-title">✦ AI 补全预测</span>' +
+        '<span class="tc-status">点选填入输入行 · 不会自动执行</span>' +
+        '<button class="tc-close" type="button" data-tc-close aria-label="关闭">✕</button></div>';
+    for (let i = 0; i < completion.suggestions.length; i++) {
+        const selected = i === completion.selected ? ' selected' : '';
+        const item = completion.suggestions[i];
+        const desc = item.description
+            ? '<span class="tc-desc">' + esc(item.description) + '</span>'
+            : '';
+        html += '<button class="tc-row' + selected + '" type="button" role="option" aria-selected="' +
+            (selected ? 'true' : 'false') + '" data-tc-index="' + i + '">' +
+            '<span class="tc-num">' + (i + 1) + '</span>' +
+            '<span class="tc-body"><span class="tc-cmd"><span class="tc-prefix">' + esc(completion.prefix) + '</span>' +
+            '<span class="tc-suffix">' + esc(item.suffix) + '</span></span>' + desc + '</span></button>';
+    }
+    el.innerHTML = html;
+    el.classList.remove('hidden');
+}
+
+function requestCompletion() {
+    const sid = liveSessionId();
+    if (!sid || state.view !== 'terminal') return;
+    const snap = readTerminalInput();
+    if (!snap || !snap.command.trim() || !snap.atEnd) return;
+    const input = snap.command;
+    clearCompletionIdle();
+    const seq = ++completion.seq;
+    completion.pending = true;
+    completion.visible = true;
+    showCompletionLoading();
+    call('ai.complete', {
+        input,
+        cursor: input.length,
+        sessionId: sid,
+        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
+    }).then(resp => {
+        if (seq !== completion.seq) return;
+        completion.pending = false;
+        const cur = readTerminalInput();
+        if (liveSessionId() !== sid || state.view !== 'terminal' || !cur || !cur.atEnd || cur.command !== input) {
+            if (seq === completion.seq) hideTerminalCompletion();
+            return;
+        }
+        const raw = resp && Array.isArray(resp.suggestions) ? resp.suggestions : [];
+        const suggestions = raw
+            .map(s => {
+                if (typeof s === 'string') return { suffix: s, description: '' };
+                if (s && typeof s.suffix === 'string') {
+                    return { suffix: s.suffix, description: typeof s.description === 'string' ? s.description : '' };
+                }
+                return null;
+            })
+            .filter(s => s && s.suffix.length > 0 && !s.suffix.includes('\n') && !s.suffix.includes('\r'))
+            .slice(0, 10);
+        if (!suggestions.length) {
+            showCompletionMessage('未生成补全预测，可继续输入或按 Ctrl+Tab 重试');
+            return;
+        }
+        completion.suggestions = suggestions;
+        completion.prefix = input;
+        completion.selected = 0;
+        completion.visible = true;
+        renderCompletionSuggestions();
+    }).catch(() => {
+        if (seq !== completion.seq) return;
+        completion.pending = false;
+        showCompletionMessage('AI 补全暂不可用，请检查模型配置后重试');
+    });
+}
+
+function fillCompletionSuffix(suffix) {
+    const sid = liveSessionId();
+    if (!sid || !suffix) return;
+    hideTerminalCompletion();
+    clearCompletionIdle();
+    try {
+        window.LshellNative.termInput(sid, suffix);
+    } catch (e) {
+        toast('填入补全失败：' + (e.message || e), 'error');
+        return;
+    }
+    completion.lastInput = '';
+    completion.suppressUntil = Date.now() + 700;
+    if (state.active && state.active.term && state.active.term.focus) {
+        try { state.active.term.focus(); } catch (e) { /* ignore */ }
+    }
+}
+
+function handleCompletionKey(e) {
+    const key = e.key;
+    if (key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideTerminalCompletion();
+        return true;
+    }
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        const n = completion.suggestions.length;
+        if (n > 0) {
+            const delta = key === 'ArrowUp' ? -1 : 1;
+            completion.selected = ((completion.selected < 0 ? 0 : completion.selected) + delta + n) % n;
+            renderCompletionSuggestions();
+        }
+        return true;
+    }
+    if (key === 'Enter' || key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (completion.selected >= 0 && completion.selected < completion.suggestions.length) {
+            fillCompletionSuffix(completion.suggestions[completion.selected].suffix);
+        } else {
+            hideTerminalCompletion();
+        }
+        return true;
+    }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9]$/.test(key)) {
+        const idx = key === '0' ? 9 : (Number(key) - 1);
+        e.preventDefault();
+        e.stopPropagation();
+        if (idx < completion.suggestions.length) fillCompletionSuffix(completion.suggestions[idx].suffix);
+        return true;
+    }
+    return false;
+}
+
+function handleTerminalKeydown(e) {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (liveSessionId() && state.view === 'terminal') requestCompletion();
+        return true;
+    }
+    if (completion.visible) {
+        if (handleCompletionKey(e)) return true;
+        hideTerminalCompletion();
+        return false;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        const snap = readTerminalInput();
+        if (snap && snap.command.trim()) recordRecentCommand(snap.command);
+        clearCompletionIdle();
+        completion.lastInput = '';
+    }
+    return false;
 }
 
 /* ============================================================================================
@@ -1042,7 +1307,6 @@ async function deleteConnection(conn) {
             try { await call('sessions.close', { sessionId: sid }); } catch (e) { /* ignore */ }
             showWelcome();
             updateConnectionHeader();
-            updateComposerState();
             updateAiInputState();
         }
         await refreshConnections();
@@ -2026,17 +2290,18 @@ function setSessionView(view) {
     if (terminalWrap) terminalWrap.classList.toggle('hidden', view !== 'terminal');
     if (dashView) dashView.classList.toggle('hidden', view !== 'dashboard');
     if (filesView) filesView.classList.toggle('hidden', view !== 'files');
-    const composer = $('#composer');
-    if (composer) composer.classList.toggle('hidden', view !== 'terminal');
     $$('#session-tools .tool-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
     if (view === 'terminal') {
         stopDash();
         setTimeout(resizeTerminal, 60);
-    } else if (view === 'dashboard') {
-        startDash();
     } else {
-        stopDash();
-        enterFiles();
+        hideTerminalCompletion();
+        if (view === 'dashboard') {
+            startDash();
+        } else {
+            stopDash();
+            enterFiles();
+        }
     }
 }
 
@@ -2469,20 +2734,20 @@ function bindEvents() {
     $('#conn-import-btn').addEventListener('click', () => { closePanels(); startImportConnections(); });
     $('#conn-export-btn').addEventListener('click', () => { closePanels(); openExportDialog(); });
 
-    $('#cmd-send').addEventListener('click', sendComposerCommand);
-    $('#ghost-accept').addEventListener('click', acceptGhost);
-    $('#cmd-input').addEventListener('input', onComposerChanged);
-    $('#cmd-input').addEventListener('keydown', e => {
-        if (e.key === 'Enter') {
+    $('#term-completion').addEventListener('click', e => {
+        if (e.target.closest('[data-tc-close]')) {
             e.preventDefault();
-            sendComposerCommand();
-        } else if (e.key === 'Tab' && state.ghost) {
-            e.preventDefault();
-            acceptGhost();
-        } else if (e.key === 'Escape') {
-            cancelCompletion();
+            hideTerminalCompletion();
+            return;
+        }
+        const row = e.target.closest('[data-tc-index]');
+        if (!row) return;
+        const idx = parseInt(row.dataset.tcIndex, 10);
+        if (!isNaN(idx) && idx >= 0 && idx < completion.suggestions.length) {
+            fillCompletionSuffix(completion.suggestions[idx].suffix);
         }
     });
+    $('#terminal').addEventListener('keydown', e => { handleTerminalKeydown(e); }, true);
 
     $('#ai-new-chat').addEventListener('click', newChat);
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
@@ -2566,7 +2831,6 @@ async function loadAll() {
     await refreshRouting();
     renderConnections();
     updateConnectionHeader();
-    updateComposerState();
     updateAiInputState();
     renderAi();
 }

@@ -51,7 +51,7 @@
                 <div class="feature-grid">
                     <div class="feature-card"><div class="feature-ico cyan">&gt;_</div><div class="feature-title">交互式终端</div><div class="feature-desc">完整 xterm 体验，终端输入与命令发送都直达远程 Shell</div></div>
                     <div class="feature-card"><div class="feature-ico indigo">✦</div><div class="feature-title">AI 运维助手</div><div class="feature-desc">AI 提出的每条命令都需你批准，并在终端中实时可见地执行</div></div>
-                    <div class="feature-card"><div class="feature-ico green">➤</div><div class="feature-title">智能命令补全</div><div class="feature-desc">输入命令时由 AI 给出后缀建议，一键采纳</div></div>
+                    <div class="feature-card"><div class="feature-ico green">➤</div><div class="feature-title">终端内 AI 补全</div><div class="feature-desc">在终端输入命令，停顿 3 秒或按 Ctrl+Tab 生成最多 10 个预测，点选填入输入行</div></div>
                 </div>
                 <p class="welcome-foot">连接密码与 API Key 使用 AES-256-GCM 加密保存在本机应用中</p>
             </div>
@@ -62,6 +62,7 @@
                 <div id="conn-status-actions" class="status-actions"></div>
             </div>
             <div id="terminal-host" class="hidden"><div id="terminal"></div></div>
+            <div id="term-completion" class="term-completion hidden" role="listbox" aria-label="AI 补全预测"></div>
         </section>
 
         <section id="dashboard-view" class="tool-view hidden">
@@ -133,24 +134,6 @@
             <div id="files-list" class="files-list"></div>
         </section>
 
-        <section id="composer" class="composer">
-            <div class="composer-row">
-                <span class="prompt-chip">$</span>
-                <input id="cmd-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="请先连接一台服务器…" disabled>
-                <button id="cmd-send" class="send-btn" aria-label="发送" disabled>
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg>
-                </button>
-            </div>
-            <div class="composer-hints">
-                <span id="composer-hint">连接服务器后输入命令，Enter 发送到当前终端</span>
-                <span id="composer-state" class="composer-state">未连接</span>
-            </div>
-            <div id="ghost-row" class="ghost-row hidden">
-                <span class="ghost-tag">AI 补全</span>
-                <span id="ghost-text" class="ghost-text"></span>
-                <button id="ghost-accept" class="ghost-accept" type="button">采纳 <span class="key-cap">Tab</span></button>
-            </div>
-        </section>
     </main>
 
     <div id="backdrop" class="backdrop hidden"></div>

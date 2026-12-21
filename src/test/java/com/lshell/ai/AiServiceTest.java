@@ -7,6 +7,7 @@ import com.lshell.config.AppProperties;
 import com.lshell.dto.AiDtos.CompleteContext;
 import com.lshell.dto.AiDtos.CompleteRequest;
 import com.lshell.dto.AiDtos.CompleteResponse;
+import com.lshell.dto.AiDtos.CompletionSuggestion;
 import com.lshell.dto.ProviderDtos.ProviderRequest;
 import com.lshell.dto.ProviderDtos.RouteDto;
 import com.lshell.dto.ProviderDtos.RoutingRequest;
@@ -63,16 +64,16 @@ class AiServiceTest {
     void completionReturnsEmptyWhenUnconfiguredOrInputInvalid(@TempDir Path dir) {
         Wiring w = wiring(dir);
         CompleteResponse blank = w.ai().complete(completion("   "));
-        assertEquals("", blank.suggestion());
+        assertEquals(List.of(), blank.suggestions());
         assertNull(blank.model());
 
         CompleteResponse unconfigured = w.ai().complete(completion("uname -"));
-        assertEquals("", unconfigured.suggestion());
+        assertEquals(List.of(), unconfigured.suggestions());
         assertNull(unconfigured.model());
 
-        assertEquals("", w.ai().complete(null).suggestion());
-        assertEquals("", w.ai().complete(new CompleteRequest("uname -", 2, null, null)).suggestion());
-        assertEquals("", w.ai().complete(new CompleteRequest("echo a\necho b", 13, null, null)).suggestion());
+        assertEquals(List.of(), w.ai().complete(null).suggestions());
+        assertEquals(List.of(), w.ai().complete(new CompleteRequest("uname -", 2, null, null)).suggestions());
+        assertEquals(List.of(), w.ai().complete(new CompleteRequest("echo a\necho b", 13, null, null)).suggestions());
     }
 
     @Test
@@ -81,7 +82,7 @@ class AiServiceTest {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<String> seenPath = new AtomicReference<>();
         AtomicReference<JsonNode> seenBody = new AtomicReference<>();
-        AtomicReference<String> nextContent = new AtomicReference<>("uname -a");
+        AtomicReference<String> nextContent = new AtomicReference<>("a\t显示内核名、版本及硬件信息");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             calls.incrementAndGet();
@@ -105,28 +106,30 @@ class AiServiceTest {
             w.providers().updateRouting(new RoutingRequest(new RouteDto(provider.id(), "m1"), new RouteDto("", "")));
 
             CompleteResponse first = w.ai().complete(completion("uname -"));
-            assertEquals("a", first.suggestion());
+            assertEquals(List.of(new CompletionSuggestion("a", "显示内核名、版本及硬件信息")), first.suggestions());
             assertEquals("m1", first.model());
             assertEquals(1, calls.get());
             assertEquals("/v1/chat/completions", seenPath.get());
             JsonNode request = seenBody.get();
             assertEquals("m1", request.path("model").asText());
-            assertEquals(96, request.path("max_tokens").asInt());
+            assertEquals(800, request.path("max_tokens").asInt());
             assertTrue(request.path("tools").isMissingNode(), "completion must not send tool definitions");
             assertEquals("user", request.path("messages").get(1).path("role").asText());
 
-            nextContent.set("```bash\nuname -a\n```");
+            nextContent.set("```bash\nuname -a\t显示内核名、版本及硬件信息\nuname --all\t显示全部信息\n```");
             CompleteResponse fenced = w.ai().complete(completion("uname -"));
-            assertEquals("a", fenced.suggestion());
+            assertEquals(List.of(
+                    new CompletionSuggestion("a", "显示内核名、版本及硬件信息"),
+                    new CompletionSuggestion("-all", "显示全部信息")), fenced.suggestions());
             assertEquals(2, calls.get());
 
             nextContent.set("无");
-            assertEquals("", w.ai().complete(completion("uname -")).suggestion());
+            assertEquals(List.of(), w.ai().complete(completion("uname -")).suggestions());
 
             // Mid-line cursor / multi-line input short-circuits without any HTTP call.
             int before = calls.get();
-            assertEquals("", w.ai().complete(new CompleteRequest("uname -", 3, null, null)).suggestion());
-            assertEquals("", w.ai().complete(new CompleteRequest("a\nb", 3, null, null)).suggestion());
+            assertEquals(List.of(), w.ai().complete(new CompleteRequest("uname -", 3, null, null)).suggestions());
+            assertEquals(List.of(), w.ai().complete(new CompleteRequest("a\nb", 3, null, null)).suggestions());
             assertEquals(before, calls.get());
         } finally {
             server.stop(0);

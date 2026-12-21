@@ -143,8 +143,8 @@ public class TerminalWorkspace extends JPanel {
                 "完整 xterm 体验，多标签并行会话，直接连接远程 Shell。"));
         features.add(featureCard("sparkles", Theme.INDIGO, "AI 运维助手",
                 "AI 提出的每条命令都需要你批准后才会执行，结果自动回传。"));
-        features.add(featureCard("send", Theme.GREEN, "智能命令补全",
-                "输入命令时在行尾显示灰色建议，按 Tab 一键接受。"));
+        features.add(featureCard("send", Theme.GREEN, "终端内 AI 补全",
+                "在终端直接输入命令，停顿 3 秒或按 Ctrl+Tab 生成最多 10 个 AI 预测，选中后填入输入行。"));
         features.setAlignmentX(Component.CENTER_ALIGNMENT);
         features.setMaximumSize(new Dimension(820, 132));
         features.setPreferredSize(new Dimension(820, 132));
@@ -247,7 +247,7 @@ public class TerminalWorkspace extends JPanel {
     }
 
     private void attach(TerminalTab tab, SshTerminalSession session) {
-        TerminalPane pane = new TerminalPane(session);
+        TerminalPane pane = new TerminalPane(session, context, this);
         tab.attach(pane);
         session.addCloseListener(() -> SwingUtilities.invokeLater(() -> {
             if (tab.closing || tab.pane != pane) {
