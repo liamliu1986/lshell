@@ -15,14 +15,29 @@ public class DarkTerminalSettings extends DefaultSettingsProvider {
     private static final int FG = 0xe6edf8;
     private static final int BG = 0x080e1a;
 
-    private final float fontSize;
+    public static final float DEFAULT_FONT_SIZE = 14f;
+    public static final float MIN_FONT_SIZE = 8f;
+    public static final float MAX_FONT_SIZE = 32f;
+
+    private float fontSize;
 
     public DarkTerminalSettings() {
-        this(14f);
+        this(DEFAULT_FONT_SIZE);
     }
 
     public DarkTerminalSettings(float fontSize) {
-        this.fontSize = fontSize;
+        this.fontSize = clampFontSize(fontSize);
+    }
+
+    public void setFontSize(float fontSize) {
+        this.fontSize = clampFontSize(fontSize);
+    }
+
+    public static float clampFontSize(float size) {
+        if (Float.isNaN(size)) {
+            return DEFAULT_FONT_SIZE;
+        }
+        return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, size));
     }
 
     @Override

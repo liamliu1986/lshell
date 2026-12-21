@@ -126,7 +126,7 @@ Lshell 的连接迁移统一使用 **自己的导出格式** `lshell-connections
   "format": "lshell-connections",
   "version": 1,
   "exportedAt": "2026-12-18T15:20:00Z",
-  "source": "Lshell 0.1.9",
+  "source": "Lshell 0.2.0",
   "folders": ["生产环境", "生产环境/电商"],
   "connections": [
     {
@@ -150,6 +150,7 @@ Lshell 的连接迁移统一使用 **自己的导出格式** `lshell-connections
 
 - 基于 JediTerm 的终端模拟器，通过 JSch 直连远程 Shell，支持多标签页、会话状态显示与断线重连。
 - 桌面端与 Android 端均内置 **JetBrainsMono Nerd Font Mono**（Regular / Bold），无需在系统安装字体即可显示 zsh / oh-my-zsh / Powerlevel10k 中的 Powerline 分隔符与 Nerd Font 图标；中文由 CJK 等宽字体回退显示。
+- **字体缩放**：在终端中按住 `Ctrl` 并滚动鼠标滚轮可放大 / 缩小字体（8–32 号，向上滚轮放大、向下滚轮缩小）；字体变化后终端会自动重新计算列数与行数，适配当前窗口大小并把新的终端尺寸通知远程 Shell。普通滚轮仍用于滚动终端历史输出；Android 端外接鼠标同样支持。
 - 终端内 AI 补全（不再使用底部独立命令输入框，直接在当前终端输入）：
   - 在终端输入命令后，停止输入 3 秒或按 `Ctrl+Tab`，由“命令补全模型”生成最多 10 个候选预测并浮现在终端内；每个候选同时显示补全后的命令和一句简短中文说明（该命令的大概意义/效果），方便快速选择。
   - 鼠标点击候选项，或按 `↑` / `↓` 选择后按 `Enter`（也可按数字键 `1`–`0`）选中；候选项只会填入当前终端输入行，不会自动执行，确认后按 `Enter` 才会运行。

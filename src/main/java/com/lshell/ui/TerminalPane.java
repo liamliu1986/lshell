@@ -29,7 +29,9 @@ import java.awt.FontMetrics;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseWheelEvent;
 import java.io.IOException;
 import java.util.List;
 
@@ -50,6 +52,7 @@ public class TerminalPane extends JPanel {
     private final SshTerminalSession session;
     private final AppContext context;
     private final TerminalWorkspace workspace;
+    private final DarkTerminalSettings terminalSettings = new DarkTerminalSettings();
     private final JediTermWidget widget;
     private final JLayeredPane layered = new JLayeredPane();
     private final TerminalCompletionPopup popup;
@@ -60,6 +63,7 @@ public class TerminalPane extends JPanel {
     private String lastInput = "";
     private long requestSeq;
     private long suppressIdleUntil;
+    private double zoomWheelAccum;
     private boolean pending;
     private boolean disposed;
 
@@ -74,7 +78,7 @@ public class TerminalPane extends JPanel {
         popup = new TerminalCompletionPopup(this::acceptSuggestion, this::positionPopup);
         popup.setVisible(false);
 
-        widget = new JediTermWidget(120, 32, new DarkTerminalSettings()) {
+        widget = new JediTermWidget(120, 32, terminalSettings) {
             @Override
             protected TerminalPanel createTerminalPanel(SettingsProvider settingsProvider, StyleState styleState,
                                                         TerminalTextBuffer textBuffer) {
@@ -140,6 +144,37 @@ public class TerminalPane extends JPanel {
         }
         session.sendCommand(command);
         focusTerminal();
+    }
+
+    // ---- Font zoom (Ctrl + mouse wheel) ----------------------------------------------------
+
+    private void zoomByWheel(double rotation) {
+        if (rotation == 0 || Double.isNaN(rotation) || Double.isInfinite(rotation)) {
+            return;
+        }
+        zoomWheelAccum += rotation;
+        int steps = (int) zoomWheelAccum;
+        if (steps == 0) {
+            return;
+        }
+        zoomWheelAccum -= steps;
+        // Wheel up (negative rotation) zooms in, wheel down zooms out.
+        float current = terminalSettings.getTerminalFontSize();
+        float next = DarkTerminalSettings.clampFontSize(current - steps);
+        if (Math.abs(next - current) < 0.01f) {
+            return;
+        }
+        terminalSettings.setFontSize(next);
+        Component panel = widget.getTerminalPanel();
+        if (panel instanceof FallbackTerminalPanel fallback) {
+            fallback.applyFontSize();
+        }
+        widget.revalidate();
+        widget.repaint();
+        layoutLayers();
+        if (popup.isVisible()) {
+            positionPopup();
+        }
     }
 
     // ---- In-terminal AI completion ---------------------------------------------------------
@@ -566,6 +601,23 @@ public class TerminalPane extends JPanel {
                 return;
             }
             super.processKeyEvent(e);
+        }
+
+        @Override
+        public void processMouseWheelEvent(MouseWheelEvent e) {
+            if ((e.getModifiersEx() & InputEvent.CTRL_DOWN_MASK) != 0) {
+                e.consume();
+                zoomByWheel(e.getPreciseWheelRotation());
+                return;
+            }
+            super.processMouseWheelEvent(e);
+        }
+
+        /** Rebuilds glyph metrics and refits the terminal rows/columns to the window. */
+        private void applyFontSize() {
+            reinitFontAndResize();
+            revalidate();
+            repaint();
         }
 
         @Override

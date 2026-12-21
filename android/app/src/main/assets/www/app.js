@@ -79,6 +79,8 @@ const state = {
     termBuffers: new Map(),
     closedSessions: new Set(),
     recentCommands: [],
+    termFontSize: 13,
+    termFontWheelAccum: 0,
     settingsTab: 'providers',
     view: 'terminal'
 };
@@ -414,7 +416,7 @@ function attachTerminal(info, conn) {
     const term = new Terminal({
         cursorBlink: true,
         fontFamily: "'Lshell Nerd Mono','JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
-        fontSize: 13,
+        fontSize: state.termFontSize,
         lineHeight: 1.25,
         scrollback: 3000,
         theme: TERM_THEME,
@@ -469,6 +471,37 @@ function resizeTerminal() {
     try {
         state.active.fit.fit();
     } catch (e) { /* ignore */ }
+}
+
+const TERM_FONT_MIN = 8;
+const TERM_FONT_MAX = 32;
+
+function applyTerminalFontSize(size) {
+    const next = Math.max(TERM_FONT_MIN, Math.min(TERM_FONT_MAX, Math.round(size)));
+    if (next === state.termFontSize) return;
+    state.termFontSize = next;
+    if (!state.active || !state.active.term) return;
+    state.active.term.options.fontSize = next;
+    if (state.active.fit) {
+        try { state.active.fit.fit(); } catch (e) { /* ignore */ }
+    }
+    // Let xterm re-measure the new cell size, then refit once more so rows/cols match the window.
+    requestAnimationFrame(() => resizeTerminal());
+}
+
+function handleTerminalWheel(e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    if (!state.active || !state.active.term) return;
+    const unit = e.deltaMode === 1 ? 3 : (e.deltaMode === 2 ? 1 : 100);
+    state.termFontWheelAccum += (Number(e.deltaY) || 0) / unit;
+    const steps = Math.trunc(state.termFontWheelAccum);
+    if (steps === 0) return;
+    state.termFontWheelAccum -= steps;
+    // Wheel up (negative deltaY) zooms in, wheel down zooms out.
+    applyTerminalFontSize(state.termFontSize - steps);
 }
 
 async function connectTo(conn) {
@@ -2748,6 +2781,7 @@ function bindEvents() {
         }
     });
     $('#terminal').addEventListener('keydown', e => { handleTerminalKeydown(e); }, true);
+    $('#terminal').addEventListener('wheel', handleTerminalWheel, { passive: false, capture: true });
 
     $('#ai-new-chat').addEventListener('click', newChat);
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
