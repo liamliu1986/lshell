@@ -35,7 +35,9 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -53,7 +55,7 @@ public class TerminalWorkspace extends JPanel {
     private final JPanel deck = new JPanel(cards);
     private final JTabbedPane tabs = new JTabbedPane();
     private final List<TerminalTab> tabList = new ArrayList<>();
-    private final List<String> recentCommands = new ArrayList<>();
+    private final Map<String, List<String>> recentCommandsBySession = new LinkedHashMap<>();
     private Runnable activeChangedListener = () -> {
     };
 
@@ -273,6 +275,7 @@ public class TerminalWorkspace extends JPanel {
             String sessionId = pane.session().id();
             pane.dispose();
             context.sessions.closeSession(sessionId);
+            clearRecentCommands(sessionId);
         }
         tabList.remove(tab);
         tabs.remove(tab);
@@ -298,6 +301,7 @@ public class TerminalWorkspace extends JPanel {
             String sessionId = old.session().id();
             old.dispose();
             context.sessions.closeSession(sessionId);
+            clearRecentCommands(sessionId);
         }
         connect(tab);
     }
@@ -332,11 +336,69 @@ public class TerminalWorkspace extends JPanel {
     }
 
     public String activeExcerpt() {
-        TerminalTab tab = activeTab();
-        if (tab == null || tab.pane == null) {
-            return "";
+        return excerptForSession(activeSessionId());
+    }
+
+    /** Returns terminal output only for the requested live session. */
+    public String excerptForSession(String sessionId) {
+        TerminalTab tab = tabForSession(sessionId);
+        return tab == null || tab.pane == null ? "" : tab.pane.excerpt();
+    }
+
+    /** Connected sessions that can be selected as an AI target. */
+    public List<AiTarget> availableAiTargets() {
+        List<AiTarget> targets = new ArrayList<>();
+        for (TerminalTab tab : tabList) {
+            String sessionId = tab.sessionId();
+            if (sessionId != null) {
+                targets.add(toAiTarget(tab, sessionId));
+            }
         }
-        return tab.pane.excerpt();
+        return targets;
+    }
+
+    public AiTarget activeAiTarget() {
+        TerminalTab tab = activeTab();
+        String sessionId = tab == null ? null : tab.sessionId();
+        return tab == null || sessionId == null ? null : toAiTarget(tab, sessionId);
+    }
+
+    public AiTarget aiTarget(String sessionId) {
+        TerminalTab tab = tabForSession(sessionId);
+        return tab == null ? null : toAiTarget(tab, sessionId);
+    }
+
+    private TerminalTab tabForSession(String sessionId) {
+        if (sessionId == null) {
+            return null;
+        }
+        for (TerminalTab tab : tabList) {
+            if (sessionId.equals(tab.sessionId())) {
+                return tab;
+            }
+        }
+        return null;
+    }
+
+    private static AiTarget toAiTarget(TerminalTab tab, String sessionId) {
+        ConnectionDto c = tab.connection;
+        return new AiTarget(sessionId, c.id(), c.name(),
+                c.username() + "@" + c.host() + ":" + c.port(), c.group());
+    }
+
+    public record AiTarget(String sessionId, String connectionId, String name,
+                           String description, String group) {
+        public AiTarget(String sessionId, String connectionId, String name, String description) {
+            this(sessionId, connectionId, name, description, null);
+        }
+
+        public String label() {
+            return name == null || name.isBlank() ? description : name;
+        }
+
+        public String fullLabel() {
+            return label() + " · " + description();
+        }
     }
 
     /**
@@ -381,21 +443,29 @@ public class TerminalWorkspace extends JPanel {
         } : listener;
     }
 
-    public List<String> recentCommands() {
-        return List.copyOf(recentCommands);
+    public List<String> recentCommands(String sessionId) {
+        List<String> commands = recentCommandsBySession.get(sessionId);
+        return commands == null ? List.of() : List.copyOf(commands);
     }
 
-    public void recordCommand(String command) {
-        if (command == null || command.isBlank()) {
+    public void recordCommand(String sessionId, String command) {
+        if (sessionId == null || command == null || command.isBlank()) {
             return;
         }
         String trimmed = command.trim();
-        if (!recentCommands.isEmpty() && recentCommands.get(recentCommands.size() - 1).equals(trimmed)) {
+        List<String> commands = recentCommandsBySession.computeIfAbsent(sessionId, key -> new ArrayList<>());
+        if (!commands.isEmpty() && commands.get(commands.size() - 1).equals(trimmed)) {
             return;
         }
-        recentCommands.add(trimmed);
-        while (recentCommands.size() > 50) {
-            recentCommands.remove(0);
+        commands.add(trimmed);
+        while (commands.size() > 50) {
+            commands.remove(0);
+        }
+    }
+
+    private void clearRecentCommands(String sessionId) {
+        if (sessionId != null) {
+            recentCommandsBySession.remove(sessionId);
         }
     }
 

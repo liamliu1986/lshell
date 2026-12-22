@@ -137,6 +137,19 @@ class AiServiceTest {
     }
 
     @Test
+    void historyIsScopedToTheRequestedSessionButLegacyMessagesRemainVisible() {
+        var a = com.lshell.dto.AiDtos.ChatTurnDto.user("A 的问题", "A", "s-a", "c-a");
+        var b = com.lshell.dto.AiDtos.ChatTurnDto.user("B 的问题", "B", "s-b", "c-b");
+        assertEquals(List.of(a), AiService.historyForSession(List.of(a, b), "s-a"));
+        assertEquals(List.of(b), AiService.historyForSession(List.of(a, b), "s-b"));
+
+        var legacy = new com.lshell.dto.AiDtos.ChatTurnDto(
+                "user", "旧消息", null, null, null, null);
+        assertEquals(List.of(legacy), AiService.historyForSession(List.of(legacy), "s-a"));
+        assertEquals(List.of(a), AiService.historyForSession(List.of(a, legacy), "s-a"));
+    }
+
+    @Test
     void chatRequestsAreValidatedBeforeCallingTheModel(@TempDir Path dir) {
         Wiring w = wiring(dir);
         assertEquals("AI_CHAT_INVALID", assertThrows(ApiException.class, () -> w.ai().chat(null)).getCode());

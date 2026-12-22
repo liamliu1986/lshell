@@ -125,7 +125,13 @@ const ai = {
     awaitingApproval: false,
     executingTool: false,
     pendingEntry: null,
-    pendingSession: null
+    pendingSession: null,
+    pinnedSessionId: null,
+    targetCache: {},
+    mentionStart: -1,
+    mentionMatches: [],
+    mentionIndex: -1,
+    updatingMention: false
 };
 
 /* ============================================================================================
@@ -506,6 +512,9 @@ function handleTerminalWheel(e) {
 
 async function connectTo(conn) {
     if (!conn) return;
+    ai.pinnedSessionId = null;
+    state.recentCommands = [];
+    hideAiMention();
     closePanels();
     const previous = state.active;
     if (previous) {
@@ -1838,17 +1847,231 @@ function updateAiBusyIndicator() {
     if (dot) dot.classList.toggle('hidden', !busy);
 }
 
+function aiTarget() {
+    const sid = liveSessionId();
+    if (!sid || !state.active) return null;
+    return {
+        sessionId: sid,
+        connectionId: state.active.connection.id,
+        name: state.active.connection.name,
+        description: state.active.connection.username + '@' + state.active.connection.host + ':' + state.active.connection.port
+    };
+}
+
+function currentAiTarget() {
+    const target = aiTarget();
+    if (ai.pinnedSessionId && (!target || target.sessionId !== ai.pinnedSessionId)) return null;
+    return target;
+}
+
+function hideAiMention() {
+    ai.mentionStart = -1;
+    ai.mentionMatches = [];
+    ai.mentionIndex = -1;
+    const box = $('#ai-mention');
+    if (box) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+    }
+}
+
+function renderAiMention() {
+    const box = $('#ai-mention');
+    if (!box || !ai.mentionMatches.length) {
+        hideAiMention();
+        return;
+    }
+    box.innerHTML = ai.mentionMatches.map((t, i) =>
+        '<button type="button" class="ai-mention-item' + (i === ai.mentionIndex ? ' selected' : '') +
+        '" data-ai-mention="' + i + '"><span>@' + esc(t.name) + '</span><small>' + esc(t.description) + '</small></button>'
+    ).join('');
+    box.classList.remove('hidden');
+}
+
+function showAiTargetPicker() {
+    const target = aiTarget();
+    if (!target) {
+        toast('请先连接一台服务器。', 'error');
+        return;
+    }
+    if (ai.pinnedSessionId) {
+        ai.pinnedSessionId = null;
+        updateAiInputState();
+        return;
+    }
+    ai.mentionStart = -2; // opened by the target button; insert at the caret
+    ai.mentionMatches = [target];
+    ai.mentionIndex = 0;
+    renderAiMention();
+}
+
+function updateAiMention() {
+    if (ai.updatingMention) return;
+    const input = $('#ai-input');
+    const caret = input.selectionStart;
+    const text = input.value;
+    const at = caret > 0 ? text.lastIndexOf('@', caret - 1) : -1;
+    if (at < 0 || (at > 0 && !/[\s，。、；：！？,.;:!?（）()]/.test(text.charAt(at - 1)))
+            || isEscapedAiMention(text, at)) {
+        hideAiMention();
+        return;
+    }
+    const query = text.substring(at + 1, caret);
+    if (/[\r\n]/.test(query)) {
+        hideAiMention();
+        return;
+    }
+    const target = aiTarget();
+    if (!target) {
+        hideAiMention();
+        return;
+    }
+    const q = query.trim().toLowerCase();
+    const hay = (target.name + ' ' + target.description + ' ' + target.connectionId).toLowerCase();
+    if (q && !hay.includes(q)) {
+        hideAiMention();
+        return;
+    }
+    ai.mentionStart = at;
+    ai.mentionMatches = [target];
+    ai.mentionIndex = 0;
+    renderAiMention();
+}
+
+function chooseAiMention(index) {
+    const target = ai.mentionMatches[index];
+    const input = $('#ai-input');
+    if (!target || !input) return;
+    const text = input.value;
+    const caret = input.selectionStart;
+    let start = ai.mentionStart === -2 ? caret : ai.mentionStart;
+    let end = caret;
+    if (start < 0 || start > text.length) start = caret;
+    const replacement = '@' + target.name + ' ';
+    ai.updatingMention = true;
+    input.value = text.substring(0, start) + replacement + text.substring(end);
+    const next = start + replacement.length;
+    input.setSelectionRange(next, next);
+    ai.updatingMention = false;
+    ai.pinnedSessionId = target.sessionId;
+    hideAiMention();
+    autoGrowAiInput();
+    updateAiInputState();
+    input.focus();
+}
+
+function handleAiMentionKey(e) {
+    if (!ai.mentionMatches.length) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        ai.mentionIndex = e.key === 'ArrowDown'
+            ? Math.min(ai.mentionMatches.length - 1, ai.mentionIndex + 1)
+            : Math.max(0, ai.mentionIndex - 1);
+        renderAiMention();
+        return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        chooseAiMention(ai.mentionIndex);
+        return true;
+    }
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        hideAiMention();
+        return true;
+    }
+    return false;
+}
+
+function isEscapedAiMention(text, at) {
+    let count = 0;
+    for (let i = at - 1; i >= 0 && text.charAt(i) === '\\'; i--) count++;
+    return count % 2 === 1;
+}
+
+function isAiMentionBoundary(c) {
+    return !c || /[\s，。、；：！？,.;:!?（）()]/.test(c);
+}
+
+function matchesAiMentionAt(text, at, target) {
+    if (!target) return false;
+    const mention = '@' + target.name;
+    const after = at + mention.length;
+    return text.startsWith(mention, at) && isAiMentionBoundary(text.charAt(after));
+}
+
+function containsExplicitAiMention(text) {
+    const target = aiTarget();
+    let from = 0;
+    while (from < text.length) {
+        const at = text.indexOf('@', from);
+        if (at < 0) return false;
+        const beforeOk = at === 0 || isAiMentionBoundary(text.charAt(at - 1));
+        if (beforeOk && !isEscapedAiMention(text, at) && matchesAiMentionAt(text, at, target)) {
+            return true;
+        }
+        from = at + 1;
+    }
+    return false;
+}
+
+function resolveSubmittedAiTarget(text) {
+    const current = currentAiTarget();
+    const available = aiTarget();
+    let mentioned = null;
+    let from = 0;
+    while (from < text.length) {
+        const at = text.indexOf('@', from);
+        if (at < 0) break;
+        from = at + 1;
+        if ((at > 0 && !isAiMentionBoundary(text.charAt(at - 1))) || isEscapedAiMention(text, at)) {
+            continue;
+        }
+        if (!matchesAiMentionAt(text, at, available)) {
+            let end = at + 1;
+            while (end < text.length && !isAiMentionBoundary(text.charAt(end))) end++;
+            throw new Error('未找到已连接的目标连接 ' + text.substring(at, end) + '。请从 @ 列表选择。');
+        }
+        if (mentioned && mentioned.sessionId !== available.sessionId) {
+            throw new Error('一条消息只能指定一个目标连接；如需操作多台服务器，请分条发送。');
+        }
+        mentioned = available;
+    }
+    return mentioned || current;
+}
+
+function updateAiTargetButton(target) {
+    const btn = $('#ai-target-btn');
+    if (!btn) return;
+    btn.classList.toggle('stale', !!ai.pinnedSessionId && !target);
+    if (ai.pinnedSessionId && !target) {
+        btn.textContent = '目标：原连接已断开（点击重选）';
+    } else if (target) {
+        btn.textContent = '目标：' + target.name + ' · ' + target.description
+            + (ai.pinnedSessionId ? ' · 取消固定' : '');
+    } else {
+        btn.textContent = '目标：未选择连接';
+    }
+}
+
 function updateAiInputState() {
-    const hasSession = !!liveSessionId();
+    const target = currentAiTarget();
+    const hasSession = !!target;
+    const targetDisconnected = !!ai.pinnedSessionId && !target;
     const locked = aiLocked();
     const input = $('#ai-input');
     const send = $('#ai-send');
+    updateAiTargetButton(target);
     input.disabled = !hasSession;
-    input.placeholder = hasSession ? '向 AI 提问，例如：检查磁盘使用情况…' : '请先连接一台服务器，再向 AI 助手提问';
+    input.placeholder = hasSession ? '向 AI 提问，例如：@' + target.name + ' 检查磁盘…'
+        : (targetDisconnected ? '原目标连接已断开，请点击上方目标按钮重选' : '请先连接一台服务器，再向 AI 助手提问');
     send.disabled = !hasSession || locked;
     const hint = $('#ai-hint');
     hint.className = 'ai-hint';
-    if (!hasSession) {
+    if (targetDisconnected) {
+        hint.textContent = '原目标已断开，请点击目标按钮重选';
+        hint.classList.add('warn');
+    } else if (!hasSession) {
         hint.textContent = '连接服务器后即可与 AI 助手对话';
     } else if (ai.awaitingApproval) {
         hint.textContent = '请先批准或拒绝上方命令';
@@ -1930,6 +2153,7 @@ function toolCardHtml(entry, ti) {
     }
     return '<div class="tool-card">' +
         '<div class="tool-head"><span class="tool-title">› 请求执行命令</span>' + badgeHtml + '</div>' +
+        (entry.target ? '<div class="tool-target">目标：' + esc(entry.target) + '</div>' : '') +
         '<div class="tool-cmd">$ ' + esc(c.command) + '</div>' +
         (c.explanation ? '<div class="tool-explain">' + esc(c.explanation) + '</div>' : '') +
         actions + resultHtml + '</div>';
@@ -1945,9 +2169,10 @@ function renderAi() {
     ai.entries.forEach((entry, ei) => {
         entry._idx = ei;
         if (entry.type === 'user') {
-            html += '<div class="msg-row user"><div class="bubble-user">' + esc(entry.text) + '</div></div>';
+            html += '<div class="msg-row user"><div class="user-target">目标：' + esc(entry.target || '当前连接') + '</div><div class="bubble-user">' + esc(entry.text) + '</div></div>';
         } else if (entry.type === 'assistant') {
             html += '<div class="msg-row"><div class="avatar-ai">✦</div><div class="msg-col">';
+            if (entry.target) html += '<div class="ai-target-badge">目标：' + esc(entry.target) + '</div>';
             if (entry.content && entry.content.trim()) html += '<div class="md-body">' + renderMarkdown(entry.content) + '</div>';
             if (entry.tools && entry.tools.length) {
                 entry.tools.forEach((t, ti) => { html += toolCardHtml(entry, ti); });
@@ -1970,23 +2195,48 @@ function submitChat() {
     const input = $('#ai-input');
     const text = input.value.trim();
     if (!text) return;
-    if (!liveSessionId()) {
-        toast('请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。', 'error');
+    let target;
+    try {
+        target = resolveSubmittedAiTarget(text);
+    } catch (err) {
+        toast(err.message, 'error');
         return;
     }
+    if (!target) {
+        toast('请先连接一台服务器，或使用 @ 选择已连接的目标。', 'error');
+        return;
+    }
+    if (containsExplicitAiMention(text) || ai.pinnedSessionId) ai.pinnedSessionId = target.sessionId;
     input.value = '';
+    hideAiMention();
     autoGrowAiInput();
-    ai.entries.push({ type: 'user', text });
-    ai.history.push({ role: 'user', content: text });
+    const targetLabel = target.name + ' · ' + target.description;
+    ai.entries.push({
+        type: 'user', text, target: targetLabel,
+        sessionId: target.sessionId, connectionId: target.connectionId
+    });
+    ai.history.push({
+        role: 'user', content: text, target: targetLabel,
+        sessionId: target.sessionId, connectionId: target.connectionId
+    });
     renderAi();
-    requestAi(null);
+    requestAi(target.sessionId);
 }
 
 function requestAi(preferredSessionId) {
-    const sessionId = (preferredSessionId && (liveSessionId() === preferredSessionId || !state.active)) 
-        ? preferredSessionId : liveSessionId();
-    if (!sessionId) {
-        ai.entries.push({ type: 'notice', text: '当前没有可用的 SSH 会话，请先连接服务器后再继续对话。' });
+    const live = aiTarget();
+    const selected = preferredSessionId ? live : currentAiTarget();
+    const target = selected && (!preferredSessionId || selected.sessionId === preferredSessionId)
+        ? selected : null;
+    if (target) ai.targetCache[target.sessionId] = target;
+    const sessionId = target ? target.sessionId : preferredSessionId;
+    if (!target) {
+        const old = sessionId ? ai.targetCache[sessionId] : null;
+        const where = old ? '（原目标：' + old.name + ' · ' + old.description + '）' : '';
+        ai.entries.push({
+            type: 'notice', text: '目标 SSH 会话已断开或不存在' + where
+                + '；命令未执行。请重新连接或切换目标后重试。'
+        });
         updateAiInputState();
         renderAi();
         return;
@@ -1997,6 +2247,8 @@ function requestAi(preferredSessionId) {
     renderAi();
     call('ai.chat', {
         sessionId,
+        connectionId: target.connectionId,
+        connectionName: target.name,
         messages: ai.history,
         context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
     }).then(resp => {
@@ -2010,11 +2262,21 @@ function requestAi(preferredSessionId) {
             command: c.command,
             explanation: c.explanation || ''
         }));
-        const turn = { role: 'assistant', content };
+        const targetLabel = target.name + ' · ' + target.description;
+        calls.forEach(c => {
+            c.sessionId = target.sessionId;
+            c.connectionId = target.connectionId;
+            c.connectionName = target.name;
+        });
+        const turn = {
+            role: 'assistant', content, target: targetLabel,
+            sessionId, connectionId: target.connectionId
+        };
         if (calls.length) turn.toolCalls = calls;
         ai.history.push(turn);
         const entry = {
-            type: 'assistant', content, model: (resp && resp.model) || '',
+            type: 'assistant', content, model: (resp && resp.model) || '', target: targetLabel,
+            sessionId, connectionId: target.connectionId,
             tools: calls.map(c => ({ call: c, status: 'pending' }))
         };
         ai.entries.push(entry);
@@ -2048,7 +2310,7 @@ function executeTool(entry, ti) {
     if (ai.executingTool || ai.requestInFlight) return;
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
-    const sessionId = ai.pendingSession;
+    const sessionId = entry.sessionId || ai.pendingSession;
     // Close the AI sheet so the user can watch the command execute live in the terminal.
     closePanels();
     if (!liveSessionId() || liveSessionId() !== sessionId) {
@@ -2057,7 +2319,8 @@ function executeTool(entry, ti) {
         tool.resultMessage = '发起该命令的 SSH 会话已断开，命令未执行。';
         ai.history.push({
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
-            content: '执行失败：' + tool.resultMessage, error: true
+            content: '执行失败：' + tool.resultMessage, error: true, target: entry.target,
+            sessionId: entry.sessionId, connectionId: entry.connectionId
         });
         renderAi();
         checkBatchComplete(entry, sessionId);
@@ -2074,7 +2337,8 @@ function executeTool(entry, ti) {
         tool.error = result.exitCode !== 0 || result.timedOut;
         ai.history.push({
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
-            content: historyTextFromResult(result), error: tool.error
+            content: historyTextFromResult(result), error: tool.error, target: entry.target,
+            sessionId: entry.sessionId, connectionId: entry.connectionId
         });
         const trimmed = tool.call.command.trim();
         if (state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
@@ -2091,7 +2355,8 @@ function executeTool(entry, ti) {
         tool.resultMessage = err.message || '执行失败';
         ai.history.push({
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
-            content: '执行失败：' + tool.resultMessage, error: true
+            content: '执行失败：' + tool.resultMessage, error: true, target: entry.target,
+            sessionId: entry.sessionId, connectionId: entry.connectionId
         });
         updateAiInputState();
         renderAi();
@@ -2105,7 +2370,8 @@ function rejectTool(entry, ti) {
     tool.status = 'rejected';
     ai.history.push({
         role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
-        content: '用户拒绝了该命令，命令没有执行。', error: true
+        content: '用户拒绝了该命令，命令没有执行。', error: true, target: entry.target,
+        sessionId: entry.sessionId, connectionId: entry.connectionId
     });
     renderAi();
     checkBatchComplete(entry, ai.pendingSession);
@@ -2135,6 +2401,9 @@ function newChat() {
     ai.executingTool = false;
     ai.pendingEntry = null;
     ai.pendingSession = null;
+    ai.pinnedSessionId = null;
+    ai.targetCache = {};
+    hideAiMention();
     updateAiInputState();
     renderAi();
 }
@@ -2786,12 +3055,18 @@ function bindEvents() {
     $('#ai-new-chat').addEventListener('click', newChat);
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
     $('#ai-send').addEventListener('click', submitChat);
-    $('#ai-input').addEventListener('input', autoGrowAiInput);
+    $('#ai-target-btn').addEventListener('click', showAiTargetPicker);
+    $('#ai-input').addEventListener('input', () => { autoGrowAiInput(); updateAiMention(); });
     $('#ai-input').addEventListener('keydown', e => {
+        if (handleAiMentionKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             submitChat();
         }
+    });
+    $('#ai-mention').addEventListener('click', e => {
+        const item = e.target.closest('[data-ai-mention]');
+        if (item) chooseAiMention(parseInt(item.dataset.aiMention, 10));
     });
     $('#ai-messages').addEventListener('click', e => {
         const suggest = e.target.closest('[data-suggest]');

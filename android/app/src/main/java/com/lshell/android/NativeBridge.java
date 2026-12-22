@@ -649,12 +649,15 @@ public class NativeBridge {
                 if (callsNode != null && callsNode.isArray()) {
                     calls = new ArrayList<>();
                     for (JsonNode c : callsNode) {
-                        calls.add(new ToolCallDto(text(c, "id"), text(c, "name"), text(c, "command"), text(c, "explanation")));
+                        calls.add(new ToolCallDto(text(c, "id"), text(c, "name"), text(c, "command"),
+                                text(c, "explanation"), text(c, "sessionId"), text(c, "connectionId"),
+                                text(c, "connectionName")));
                     }
                 }
                 Boolean error = m.hasNonNull("error") ? Boolean.valueOf(m.get("error").asBoolean()) : null;
                 messages.add(new ChatTurnDto(text(m, "role"), text(m, "content"), calls,
-                        text(m, "toolCallId"), text(m, "toolName"), error));
+                        text(m, "toolCallId"), text(m, "toolName"), error, text(m, "target"),
+                        text(m, "sessionId"), text(m, "connectionId")));
             }
         }
         ChatContext context = null;
@@ -662,7 +665,8 @@ public class NativeBridge {
         if (ctx != null && !ctx.isNull()) {
             context = new ChatContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")));
         }
-        return new ChatRequest(text(p, "sessionId"), messages, context);
+        return new ChatRequest(text(p, "sessionId"), text(p, "connectionId"),
+                text(p, "connectionName"), messages, context);
     }
 
     private CompleteRequest completeRequest(JsonNode p) {

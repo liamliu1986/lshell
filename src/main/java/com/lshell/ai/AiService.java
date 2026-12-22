@@ -52,7 +52,7 @@ public class AiService {
         }
         SessionInfo info = sessions.sessionInfo(request.sessionId());
         ResolvedRoute route = resolveChatRoute();
-        List<ChatTurn> turns = convertTurns(request.messages());
+        List<ChatTurn> turns = convertTurns(historyForSession(request.messages(), request.sessionId()));
         String systemPrompt = AiPrompts.chatSystem(info, request.context());
         AiChatResult result = clients.forProtocol(route.runtime().protocol())
                 .chat(route.runtime(), route.model(), systemPrompt, turns, true, CHAT_MAX_TOKENS, 0.2);
@@ -140,12 +140,30 @@ public class AiService {
         }
     }
 
+    /**
+     * The UI keeps one shared timeline, but model context is scoped to the requested session.
+     * Messages from older clients have no session metadata and are retained for compatibility.
+     */
+    static List<ChatTurnDto> historyForSession(List<ChatTurnDto> messages, String sessionId) {
+        if (messages == null || messages.isEmpty()) {
+            return List.of();
+        }
+        boolean hasTargetMetadata = messages.stream()
+                .anyMatch(m -> m != null && m.sessionId() != null && !m.sessionId().isBlank());
+        if (!hasTargetMetadata) {
+            return messages;
+        }
+        return messages.stream()
+                .filter(m -> m != null && sessionId.equals(m.sessionId()))
+                .toList();
+    }
+
     private List<ChatTurn> convertTurns(List<ChatTurnDto> messages) {
         List<ChatTurn> turns = new ArrayList<>();
         long totalChars = 0;
         for (ChatTurnDto dto : messages) {
             String role = dto.role() == null ? "" : dto.role().trim().toLowerCase(Locale.ROOT);
-            String content = dto.content() == null ? "" : dto.content();
+            String content = withTarget(dto.content() == null ? "" : dto.content(), dto.target());
             totalChars += content.length();
             if (totalChars > MAX_HISTORY_CHARS) {
                 throw ApiException.badRequest("AI_HISTORY_TOO_LONG", "对话上下文过长，请开始新的对话。");
@@ -181,6 +199,18 @@ public class AiService {
             }
         }
         return turns;
+    }
+
+    /** Keeps the shared timeline unambiguous when several connections are used in one chat. */
+    private static String withTarget(String content, String target) {
+        if (target == null || target.isBlank()) {
+            return content;
+        }
+        String safe = target.replaceAll("[\\r\\n\\[\\]]", " ").trim();
+        if (safe.isBlank()) {
+            return content;
+        }
+        return "[目标连接：" + safe + "]\n" + content;
     }
 
     private record RouteRef(String providerId, String model) {

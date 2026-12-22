@@ -169,6 +169,11 @@
         </div>
         <div id="ai-messages" class="ai-messages"></div>
         <div class="ai-input-area">
+            <div class="ai-target-row">
+                <button id="ai-target-btn" class="ai-target-btn" type="button">目标：未选择连接</button>
+                <span class="ai-target-hint">可用 @连接名 指定</span>
+            </div>
+            <div id="ai-mention" class="ai-mention hidden" role="listbox" aria-label="选择目标连接"></div>
             <div class="ai-input-card">
                 <textarea id="ai-input" rows="2" placeholder="请先连接一台服务器，再向 AI 助手提问" enterkeyhint="send" disabled></textarea>
                 <div class="ai-input-bottom">

@@ -294,7 +294,7 @@ public class TerminalPane extends JPanel {
         positionPopup();
 
         String excerpt = excerpt();
-        List<String> recent = workspace.recentCommands();
+        List<String> recent = workspace.recentCommands(sessionId);
         CompleteRequest request = new CompleteRequest(input, input.length(), sessionId,
                 new CompleteContext(excerpt, recent));
         SwingWorker<CompleteResponse, Void> worker = new SwingWorker<>() {
@@ -430,7 +430,7 @@ public class TerminalPane extends JPanel {
         if (code == KeyEvent.VK_ENTER) {
             InputSnapshot snap = readCurrentInput();
             if (snap != null && !snap.command.isBlank()) {
-                workspace.recordCommand(snap.command);
+                workspace.recordCommand(session.id(), snap.command);
             }
             idleTimer.stop();
             lastInput = "";

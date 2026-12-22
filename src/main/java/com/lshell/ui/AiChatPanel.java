@@ -10,20 +10,29 @@ import com.lshell.dto.AiDtos.ToolCallDto;
 import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.dto.ProviderDtos.RoutingDto;
 import com.lshell.dto.SshDtos.ExecResult;
+import com.lshell.ui.TerminalWorkspace.AiTarget;
 import com.lshell.ui.Widgets.CardPanel;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -38,7 +47,9 @@ import java.awt.Font;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 
@@ -60,10 +71,22 @@ public class AiChatPanel extends JPanel {
     private final JTextArea input = new JTextArea(2, 10);
     private final JButton sendButton;
     private final JLabel hintLabel;
+    private final JButton targetButton;
+    private final JPopupMenu targetMenu = new JPopupMenu();
+    private final JPopupMenu mentionPopup = new JPopupMenu();
+    private final DefaultListModel<AiTarget> mentionModel = new DefaultListModel<>();
+    private final JList<AiTarget> mentionList = new JList<>(mentionModel);
+    private final JScrollPane mentionScroll;
     private final JComponent emptyPanel;
 
     private final List<ChatTurnDto> history = new ArrayList<>();
     private final List<PendingTool> batch = new ArrayList<>();
+
+    /** Non-null after an explicit @/menu choice; null means follow the active terminal tab. */
+    private String pinnedSessionId;
+    private final Map<String, AiTarget> knownTargets = new HashMap<>();
+    private int mentionStart = -1;
+    private boolean updatingMention;
 
     private long generation;
     private boolean requestInFlight;
@@ -138,7 +161,37 @@ public class AiChatPanel extends JPanel {
         input.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         input.setLineWrap(true);
         input.setWrapStyleWord(true);
-        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "向 AI 提问，例如：检查磁盘使用情况…");
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "向 AI 提问，例如：@WS-AI 检查磁盘…");
+        input.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                // The caret can still be at its old position during the document event.
+                SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
+            }
+        });
+        input.addCaretListener(e -> {
+            if (!updatingMention) {
+                SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
+            }
+        });
+        input.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (mentionPopup.isVisible() && handleMentionKey(e)) {
+                    e.consume();
+                }
+            }
+        });
         input.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "lshell.chat-send");
         input.getActionMap().put("lshell.chat-send", new AbstractAction() {
             @Override
@@ -167,6 +220,15 @@ public class AiChatPanel extends JPanel {
         inputBottom.add(sendWrap, BorderLayout.EAST);
         inputCard.add(inputBottom, BorderLayout.SOUTH);
 
+        JPanel targetRow = Widgets.transparent(new BorderLayout(6, 0));
+        targetRow.setBorder(BorderFactory.createEmptyBorder(0, 2, 6, 2));
+        targetButton = Widgets.linkButton("", Theme.ACCENT);
+        targetButton.setToolTipText("选择本条 AI 会话的目标连接；也可以在输入框中使用 @连接名");
+        targetButton.addActionListener(e -> showTargetMenu());
+        targetRow.add(targetButton, BorderLayout.WEST);
+        JLabel targetHint = Widgets.label("可用 @连接名 指定", 10.5f, Theme.TEXT_FAINT);
+        targetRow.add(targetHint, BorderLayout.EAST);
+        inputArea.add(targetRow, BorderLayout.NORTH);
         inputArea.add(inputCard, BorderLayout.CENTER);
         JLabel footer = Widgets.label("AI 提出的命令必须经你批准后才会在远程服务器执行", 10.5f, Theme.TEXT_FAINT);
         footer.setHorizontalAlignment(SwingConstants.CENTER);
@@ -196,6 +258,34 @@ public class AiChatPanel extends JPanel {
         center.add(scroll, BorderLayout.CENTER);
         add(center, BorderLayout.CENTER);
         add(inputArea, BorderLayout.SOUTH);
+
+        mentionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        mentionList.setFont(Theme.ui(12.5f));
+        mentionList.setFixedCellHeight(34);
+        mentionList.setCellRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean selected, boolean focused) {
+                super.getListCellRendererComponent(list, value, index, selected, focused);
+                if (value instanceof AiTarget target) {
+                    setText(target.label() + "  ·  " + target.description());
+                }
+                return this;
+            }
+        });
+        mentionList.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                int index = mentionList.locationToIndex(e.getPoint());
+                if (index >= 0) {
+                    chooseMention(mentionModel.get(index));
+                }
+            }
+        });
+        mentionScroll = Widgets.scroll(mentionList);
+        mentionScroll.setPreferredSize(new Dimension(330, Math.min(190, 36 * Math.max(1, mentionModel.size()) + 8)));
+        mentionPopup.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        mentionPopup.add(mentionScroll);
 
         refreshModel();
         updateInputState();
@@ -242,6 +332,9 @@ public class AiChatPanel extends JPanel {
         executingTool = false;
         batch.clear();
         history.clear();
+        knownTargets.clear();
+        pinnedSessionId = null;
+        hideMentionPopup();
         hideThinking();
         messages.removeAll();
         messages.add(emptyPanel);
@@ -339,6 +432,208 @@ public class AiChatPanel extends JPanel {
         parent.add(row);
     }
 
+    // ---- Connection targeting --------------------------------------------------------------
+
+    private AiTarget currentTarget() {
+        AiTarget target = pinnedSessionId != null
+                ? workspace.aiTarget(pinnedSessionId) : workspace.activeAiTarget();
+        if (target != null) {
+            knownTargets.put(target.sessionId(), target);
+        }
+        return target;
+    }
+
+    private AiTarget targetForRequest(String sessionId) {
+        AiTarget target = workspace.aiTarget(sessionId);
+        if (target == null) {
+            target = knownTargets.get(sessionId);
+        } else {
+            knownTargets.put(sessionId, target);
+        }
+        return target;
+    }
+
+    private void showTargetMenu() {
+        hideMentionPopup();
+        targetMenu.removeAll();
+        AiTarget active = workspace.activeAiTarget();
+        JMenuItem follow = new JMenuItem("跟随当前终端" + (active == null ? "（无已连接会话）" : "：" + active.label()));
+        follow.setEnabled(active != null);
+        follow.addActionListener(e -> {
+            pinnedSessionId = null;
+            updateInputState();
+        });
+        targetMenu.add(follow);
+        targetMenu.addSeparator();
+        List<AiTarget> targets = workspace.availableAiTargets();
+        if (targets.isEmpty()) {
+            JMenuItem empty = new JMenuItem("暂无已连接的终端");
+            empty.setEnabled(false);
+            targetMenu.add(empty);
+        }
+        for (AiTarget target : targets) {
+            JMenuItem item = new JMenuItem(target.label() + "  ·  " + target.description());
+            item.addActionListener(e -> {
+                pinnedSessionId = target.sessionId();
+                updateInputState();
+            });
+            targetMenu.add(item);
+        }
+        targetMenu.show(targetButton, 0, targetButton.getHeight() + 3);
+    }
+
+    private void updateTargetButton(AiTarget target) {
+        if (pinnedSessionId != null) {
+            if (target != null) {
+                targetButton.setText("目标：" + target.fullLabel() + " · 更改");
+                targetButton.setToolTipText("已固定到该连接；点击可切换目标或恢复跟随当前终端。");
+            } else {
+                targetButton.setText("目标：原连接已断开（点击切换）");
+                targetButton.setToolTipText("该目标会话已断开，请选择其他已连接终端，或重新连接后再试。");
+            }
+            targetButton.setForeground(target == null ? Theme.AMBER : Theme.ACCENT_BRIGHT);
+        } else if (target != null) {
+            targetButton.setText("目标：" + target.label() + " · " + target.description());
+            targetButton.setToolTipText("当前跟随活动终端；点击可固定目标，或在输入框使用 @连接名。");
+            targetButton.setForeground(Theme.ACCENT);
+        } else {
+            targetButton.setText("目标：未选择连接");
+            targetButton.setToolTipText("请先连接服务器；连接后可用 @连接名 指定目标。");
+            targetButton.setForeground(Theme.TEXT_FAINT);
+        }
+    }
+
+    private void updateMentionPopup() {
+        if (updatingMention) {
+            return;
+        }
+        String text = input.getText();
+        int caret = input.getCaretPosition();
+        if (caret <= 0 || caret > text.length()) {
+            hideMentionPopup();
+            return;
+        }
+        int at = text.lastIndexOf('@', caret - 1);
+        if (at < 0 || (at > 0 && !AiTargetMention.isBoundary(text.charAt(at - 1)))
+                || AiTargetMention.isEscaped(text, at)) {
+            hideMentionPopup();
+            return;
+        }
+        for (int i = at + 1; i < caret; i++) {
+            if (text.charAt(i) == '\n' || text.charAt(i) == '\r') {
+                hideMentionPopup();
+                return;
+            }
+        }
+        String rawQuery = text.substring(at + 1, caret);
+        List<AiTarget> available = workspace.availableAiTargets();
+        String query = rawQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!rawQuery.isEmpty() && AiTargetMention.resolveQuietly(text.substring(at, caret), available) != null) {
+            hideMentionPopup();
+            return;
+        }
+        String[] words = query.split("\\s+");
+        List<AiTarget> matches = available.stream()
+                .filter(t -> {
+                    if (query.isBlank()) {
+                        return true;
+                    }
+                    String haystack = (t.name() + " " + t.description() + " "
+                            + (t.group() == null ? "" : t.group()) + " "
+                            + (t.connectionId() == null ? "" : t.connectionId()))
+                            .toLowerCase(java.util.Locale.ROOT);
+                    for (String word : words) {
+                        if (!word.isBlank() && !haystack.contains(word)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                })
+                .toList();
+        if (matches.isEmpty()) {
+            hideMentionPopup();
+            return;
+        }
+        mentionStart = at;
+        mentionModel.clear();
+        for (AiTarget target : matches) {
+            mentionModel.addElement(target);
+        }
+        mentionList.setSelectedIndex(0);
+        mentionList.ensureIndexIsVisible(0);
+        mentionScroll.setPreferredSize(new Dimension(350, Math.min(190, 36 * matches.size() + 10)));
+        mentionPopup.pack();
+        if (!mentionPopup.isVisible()) {
+            mentionPopup.show(input, 6, -mentionPopup.getPreferredSize().height - 4);
+        }
+    }
+
+    private boolean handleMentionKey(KeyEvent e) {
+        if (mentionModel.isEmpty()) {
+            return false;
+        }
+        int selected = mentionList.getSelectedIndex();
+        switch (e.getKeyCode()) {
+            case KeyEvent.VK_DOWN -> {
+                mentionList.setSelectedIndex(Math.min(mentionModel.size() - 1, selected + 1));
+                mentionList.ensureIndexIsVisible(mentionList.getSelectedIndex());
+                return true;
+            }
+            case KeyEvent.VK_UP -> {
+                mentionList.setSelectedIndex(Math.max(0, selected - 1));
+                mentionList.ensureIndexIsVisible(mentionList.getSelectedIndex());
+                return true;
+            }
+            case KeyEvent.VK_ENTER, KeyEvent.VK_TAB -> {
+                int index = mentionList.getSelectedIndex();
+                if (index >= 0) {
+                    chooseMention(mentionModel.get(index));
+                }
+                return true;
+            }
+            case KeyEvent.VK_ESCAPE -> {
+                hideMentionPopup();
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private void chooseMention(AiTarget target) {
+        if (target == null || mentionStart < 0) {
+            return;
+        }
+        int caret = input.getCaretPosition();
+        String text = input.getText();
+        int end = Math.max(mentionStart, Math.min(caret, text.length()));
+        String replacement = AiTargetMention.format(target, workspace.availableAiTargets()) + " ";
+        updatingMention = true;
+        try {
+            input.replaceRange(replacement, mentionStart, end);
+            input.setCaretPosition(mentionStart + replacement.length());
+        } finally {
+            updatingMention = false;
+        }
+        pinnedSessionId = target.sessionId();
+        hideMentionPopup();
+        updateInputState();
+        input.requestFocusInWindow();
+    }
+
+    private void hideMentionPopup() {
+        mentionStart = -1;
+        if (mentionPopup != null && mentionPopup.isVisible()) {
+            mentionPopup.setVisible(false);
+        }
+    }
+
+    /** Parses explicit @连接名 mentions anywhere in the message. */
+    private AiTarget resolveSubmittedTarget(String text) {
+        return AiTargetMention.resolve(text, workspace.availableAiTargets(), currentTarget());
+    }
+
     // ---- Sending & AI calls ----------------------------------------------------------------
 
     private boolean isLocked() {
@@ -346,14 +641,21 @@ public class AiChatPanel extends JPanel {
     }
 
     private void updateInputState() {
-        boolean hasSession = workspace.activeSessionId() != null;
+        AiTarget target = currentTarget();
+        boolean hasSession = target != null;
+        boolean targetDisconnected = pinnedSessionId != null && target == null;
         boolean locked = isLocked();
+        updateTargetButton(target);
         input.setEnabled(hasSession);
         input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, hasSession
                 ? "向 AI 提问，例如：检查磁盘使用情况…"
-                : "请先连接一台服务器，再向 AI 助手提问");
+                : (targetDisconnected ? "原目标连接已断开，请在上方切换连接"
+                : "请先连接一台服务器，再向 AI 助手提问"));
         sendButton.setEnabled(hasSession && !locked);
-        if (!hasSession) {
+        if (targetDisconnected) {
+            hintLabel.setText("原目标已断开，请点击上方目标按钮切换");
+            hintLabel.setForeground(Theme.AMBER);
+        } else if (!hasSession) {
             hintLabel.setText("连接服务器后即可与 AI 助手对话");
             hintLabel.setForeground(Theme.TEXT_FAINT);
         } else if (awaitingApproval) {
@@ -384,29 +686,47 @@ public class AiChatPanel extends JPanel {
         if (text == null || text.isBlank()) {
             return;
         }
-        if (workspace.activeSessionId() == null) {
-            toasts.error("请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。");
+        String trimmed = text.trim();
+        final AiTarget target;
+        try {
+            target = resolveSubmittedTarget(trimmed);
+        } catch (IllegalArgumentException ex) {
+            toasts.error(ex.getMessage());
             return;
         }
-        String trimmed = text.trim();
+        if (target == null) {
+            toasts.error("请先连接一台服务器，或使用 @ 选择已连接的目标。");
+            return;
+        }
+        if (AiTargetMention.containsExplicit(trimmed, workspace.availableAiTargets())
+                || pinnedSessionId != null) {
+            pinnedSessionId = target.sessionId();
+        }
         input.setText("");
+        hideMentionPopup();
         hideEmptyPanel();
-        addUserMessage(trimmed);
-        history.add(ChatTurnDto.user(trimmed));
-        requestAi(null);
+        addUserMessage(trimmed, target);
+        history.add(ChatTurnDto.user(trimmed, target.fullLabel(),
+                target.sessionId(), target.connectionId()));
+        requestAi(target.sessionId());
     }
 
     private void requestAi(String preferredSessionId) {
-        String sessionId = preferredSessionId != null && workspace.hasSession(preferredSessionId)
-                ? preferredSessionId : workspace.activeSessionId();
-        if (sessionId == null) {
-            addSystemNotice("当前没有可用的 SSH 会话，请先连接服务器后再继续对话。", null);
+        AiTarget target = preferredSessionId == null ? currentTarget() : workspace.aiTarget(preferredSessionId);
+        if (target == null) {
+            AiTarget old = preferredSessionId == null ? null : knownTargets.get(preferredSessionId);
+            String where = old == null ? "" : "（原目标：" + old.fullLabel() + "）";
+            addSystemNotice("目标 SSH 会话已断开或不存在" + where
+                    + "；命令未执行。请重新连接或切换目标后重试。", null);
             updateInputState();
             return;
         }
+        knownTargets.put(target.sessionId(), target);
+        String sessionId = target.sessionId();
         long gen = generation;
-        ChatRequest request = new ChatRequest(sessionId, List.copyOf(history),
-                new ChatContext(workspace.activeExcerpt(), workspace.recentCommands()));
+        ChatRequest request = new ChatRequest(sessionId, target.connectionId(), target.label(),
+                List.copyOf(history),
+                new ChatContext(workspace.excerptForSession(sessionId), workspace.recentCommands(sessionId)));
         requestInFlight = true;
         showThinking();
         updateInputState();
@@ -426,7 +746,7 @@ public class AiChatPanel extends JPanel {
                 hideThinking();
                 try {
                     ChatResponse response = get();
-                    handleResponse(response, sessionId);
+                    handleResponse(response, target);
                 } catch (Exception ex) {
                     String message = friendlyError(ex);
                     addSystemNotice(message, () -> {
@@ -442,10 +762,15 @@ public class AiChatPanel extends JPanel {
         worker.execute();
     }
 
-    private void handleResponse(ChatResponse response, String sessionId) {
+    private void handleResponse(ChatResponse response, AiTarget target) {
+        String sessionId = target.sessionId();
         String content = response == null || response.content() == null ? "" : response.content();
         List<ToolCallDto> calls = normalizeToolCalls(response == null ? null : response.toolCalls());
-        history.add(ChatTurnDto.assistant(content, calls.isEmpty() ? null : calls));
+        List<ToolCallDto> targetedCalls = calls.stream()
+                .map(call -> call.withTarget(sessionId, target.connectionId(), target.label()))
+                .toList();
+        history.add(ChatTurnDto.assistant(content, targetedCalls.isEmpty() ? null : targetedCalls,
+                target.fullLabel(), sessionId, target.connectionId()));
 
         JPanel toolHost = new JPanel() {
             @Override
@@ -458,12 +783,12 @@ public class AiChatPanel extends JPanel {
         toolHost.setLayout(new BoxLayout(toolHost, BoxLayout.Y_AXIS));
         toolHost.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        addAssistantMessage(content, calls.isEmpty(), response == null ? null : response.model(), toolHost);
+        addAssistantMessage(content, calls.isEmpty(), response == null ? null : response.model(), toolHost, target);
 
-        if (!calls.isEmpty()) {
+        if (!targetedCalls.isEmpty()) {
             awaitingApproval = true;
-            for (ToolCallDto call : calls) {
-                PendingTool pending = new PendingTool(call, sessionId);
+            for (ToolCallDto call : targetedCalls) {
+                PendingTool pending = new PendingTool(call, sessionId, target.connectionId(), target.fullLabel());
                 pending.card = new ToolCardView(pending);
                 batch.add(pending);
                 toolHost.add(fullWidth(pending.card, 8, 0));
@@ -510,6 +835,7 @@ public class AiChatPanel extends JPanel {
             return;
         }
         executingTool = true;
+        workspace.recordCommand(sessionId, pending.call.command());
         pending.card.setExecuting();
         // Bring the shell tab to the front so the live execution is visible.
         workspace.revealSession(sessionId);
@@ -585,7 +911,8 @@ public class AiChatPanel extends JPanel {
         String preferredSession = finished.get(0).sessionId;
         for (PendingTool p : finished) {
             String content = p.resultContent == null ? "" : p.resultContent;
-            history.add(ChatTurnDto.tool(p.call.id(), p.call.name(), content, p.resultError));
+            history.add(ChatTurnDto.tool(p.call.id(), p.call.name(), content, p.resultError,
+                    p.targetName, p.sessionId, p.connectionId));
         }
         updateInputState();
         requestAi(preferredSession);
@@ -613,20 +940,25 @@ public class AiChatPanel extends JPanel {
         }
     }
 
-    private void addUserMessage(String text) {
+    private void addUserMessage(String text, AiTarget target) {
+        JPanel column = Widgets.transparent(new BorderLayout(0, 4));
+        JPanel meta = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        meta.add(Widgets.badge("目标：" + target.fullLabel(), Theme.ACCENT_BRIGHT, Theme.alpha(Theme.ACCENT, 24)));
+        column.add(meta, BorderLayout.NORTH);
         CardPanel bubble = Widgets.card(new Color(0x12233e), new Color(0x21395c), 14);
         bubble.setLayout(new BorderLayout());
         bubble.setBorder(BorderFactory.createEmptyBorder(9, 12, 9, 12));
         MarkdownView view = new MarkdownView(text);
         view.setAlignmentX(Component.LEFT_ALIGNMENT);
         bubble.add(view, BorderLayout.CENTER);
-        messages.add(fullWidth(bubble, 0, 12));
+        column.add(bubble, BorderLayout.CENTER);
+        messages.add(fullWidth(column, 0, 12));
         messages.revalidate();
         messages.repaint();
         scrollToBottom();
     }
 
-    private void addAssistantMessage(String content, boolean noTools, String model, JPanel toolHost) {
+    private void addAssistantMessage(String content, boolean noTools, String model, JPanel toolHost, AiTarget target) {
         JPanel row = Widgets.transparent(new BorderLayout(9, 0));
 
         JPanel avatarWrap = Widgets.transparent(new BorderLayout());
@@ -638,6 +970,10 @@ public class AiChatPanel extends JPanel {
         JPanel column = Widgets.transparent(null);
         column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
         column.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel targetMeta = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        targetMeta.add(Widgets.badge("目标：" + target.fullLabel(), Theme.TEXT_MUTED, new Color(0x172238)));
+        column.add(fullWidth(targetMeta, 0, 5));
 
         if (content != null && !content.isBlank()) {
             MarkdownView view = new MarkdownView(content);
@@ -805,14 +1141,18 @@ public class AiChatPanel extends JPanel {
     private final class PendingTool {
         final ToolCallDto call;
         final String sessionId;
+        final String connectionId;
+        final String targetName;
         ToolCardView card;
         boolean done;
         String resultContent = "";
         boolean resultError;
 
-        PendingTool(ToolCallDto call, String sessionId) {
+        PendingTool(ToolCallDto call, String sessionId, String connectionId, String targetName) {
             this.call = call;
             this.sessionId = sessionId;
+            this.connectionId = connectionId;
+            this.targetName = targetName;
         }
     }
 
@@ -838,7 +1178,11 @@ public class AiChatPanel extends JPanel {
             header.add(titleBox, BorderLayout.WEST);
             header.add(badgeWrap, BorderLayout.EAST);
             setStatus("等待批准", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
-            inner.add(fullWidth(header, 0, 6));
+            inner.add(fullWidth(header, 0, 4));
+
+            JTextArea targetLabel = Widgets.wrapped("目标：" + pending.targetName,
+                    Theme.ui(11.5f), Theme.TEXT_MUTED, 20, 0);
+            inner.add(fullWidth(targetLabel, 0, 6));
 
             // Command block
             CardPanel cmdCard = Widgets.card(new Color(0x080e1a), new Color(0x1a2b44), 9);

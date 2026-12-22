@@ -15,9 +15,15 @@ public final class AiDtos {
 
     public record ChatRequest(
             String sessionId,
+            String connectionId,
+            String connectionName,
             List<ChatTurnDto> messages,
             ChatContext context
     ) {
+        /** Compatibility constructor for older callers and Android bridge code. */
+        public ChatRequest(String sessionId, List<ChatTurnDto> messages, ChatContext context) {
+            this(sessionId, null, null, messages, context);
+        }
     }
 
     public record ChatTurnDto(
@@ -26,18 +32,44 @@ public final class AiDtos {
             List<ToolCallDto> toolCalls,
             String toolCallId,
             String toolName,
-            Boolean error
+            Boolean error,
+            String target,
+            String sessionId,
+            String connectionId
     ) {
+        /** Compatibility constructor for messages produced before target metadata existed. */
+        public ChatTurnDto(String role, String content, List<ToolCallDto> toolCalls,
+                           String toolCallId, String toolName, Boolean error) {
+            this(role, content, toolCalls, toolCallId, toolName, error, null, null, null);
+        }
+
         public static ChatTurnDto user(String content) {
-            return new ChatTurnDto("user", content, null, null, null, null);
+            return user(content, null, null, null);
+        }
+
+        public static ChatTurnDto user(String content, String target, String sessionId, String connectionId) {
+            return new ChatTurnDto("user", content, null, null, null, null,
+                    target, sessionId, connectionId);
         }
 
         public static ChatTurnDto assistant(String content, List<ToolCallDto> toolCalls) {
-            return new ChatTurnDto("assistant", content, toolCalls, null, null, null);
+            return assistant(content, toolCalls, null, null, null);
+        }
+
+        public static ChatTurnDto assistant(String content, List<ToolCallDto> toolCalls,
+                                            String target, String sessionId, String connectionId) {
+            return new ChatTurnDto("assistant", content, toolCalls, null, null, null,
+                    target, sessionId, connectionId);
         }
 
         public static ChatTurnDto tool(String toolCallId, String toolName, String content, boolean error) {
-            return new ChatTurnDto("tool", content, null, toolCallId, toolName, error);
+            return tool(toolCallId, toolName, content, error, null, null, null);
+        }
+
+        public static ChatTurnDto tool(String toolCallId, String toolName, String content,
+                                       boolean error, String target, String sessionId, String connectionId) {
+            return new ChatTurnDto("tool", content, null, toolCallId, toolName, error,
+                    target, sessionId, connectionId);
         }
     }
 
@@ -45,8 +77,19 @@ public final class AiDtos {
             String id,
             String name,
             String command,
-            String explanation
+            String explanation,
+            String sessionId,
+            String connectionId,
+            String connectionName
     ) {
+        /** Compatibility constructor for model responses and older bridge payloads. */
+        public ToolCallDto(String id, String name, String command, String explanation) {
+            this(id, name, command, explanation, null, null, null);
+        }
+
+        public ToolCallDto withTarget(String sessionId, String connectionId, String connectionName) {
+            return new ToolCallDto(id, name, command, explanation, sessionId, connectionId, connectionName);
+        }
     }
 
     public record Usage(int inputTokens, int outputTokens) {
