@@ -24,6 +24,8 @@ import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -61,6 +63,8 @@ public final class ProviderSettingsDialog {
     private final JComboBox<String> chatModelCombo = new JComboBox<>();
     private final JComboBox<String> completionProviderCombo = new JComboBox<>();
     private final JComboBox<String> completionModelCombo = new JComboBox<>();
+    private final JTextArea globalPromptArea = new JTextArea(5, 20);
+    private final JLabel globalPromptCount = Widgets.label("0 / 8000", 11, Theme.TEXT_FAINT);
     private final JLabel routingStatus = Widgets.label("", 12, Theme.TEXT_MUTED);
     private final JButton[] saveRoutingBtn = new JButton[1];
     private final List<String> chatProviderIds = new ArrayList<>();
@@ -512,7 +516,62 @@ public final class ProviderSettingsDialog {
         compFields.add(labelled("模型", completionModelCombo), gc2);
         compCard.add(compFields, BorderLayout.CENTER);
         form.add(compCard);
+        form.add(Box.createVerticalStrut(12));
+
+        CardPanel promptCard = Widgets.card(Theme.BG_CARD, Theme.BORDER, 14);
+        promptCard.setLayout(new BorderLayout(0, 9));
+        promptCard.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        promptCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel promptHead = new JPanel(new BorderLayout(0, 3));
+        promptHead.setOpaque(false);
+        promptHead.add(Widgets.boldLabel("全局 AI 补充提示词", 13.5f, Theme.TEXT), BorderLayout.NORTH);
+        promptHead.add(Widgets.label("用于所有连接的回答语言、风格、操作习惯和报告格式；留空使用默认规则。",
+                12, Theme.TEXT_MUTED), BorderLayout.SOUTH);
+        promptCard.add(promptHead, BorderLayout.NORTH);
+        globalPromptArea.setFont(Theme.ui(12.5f));
+        globalPromptArea.setForeground(Theme.TEXT);
+        globalPromptArea.setCaretColor(Theme.TEXT);
+        globalPromptArea.setLineWrap(true);
+        globalPromptArea.setWrapStyleWord(true);
+        globalPromptArea.putClientProperty(com.formdev.flatlaf.FlatClientProperties.PLACEHOLDER_TEXT,
+                "例如：始终先给结论，再列出检查依据；涉及变更时先说明备份与回滚方案。");
+        Widgets.roundedTextArea(globalPromptArea);
+        JScrollPane promptScroll = new JScrollPane(globalPromptArea);
+        promptScroll.setBorder(BorderFactory.createEmptyBorder());
+        promptScroll.setOpaque(false);
+        promptScroll.getViewport().setOpaque(false);
+        promptScroll.setPreferredSize(new Dimension(560, 88));
+        Widgets.styleScrollBar(promptScroll.getVerticalScrollBar());
+        promptCard.add(promptScroll, BorderLayout.CENTER);
+        JTextArea promptWarning = Widgets.wrapped(
+                "补充提示词不能替代本地风险检查、命令确认和人工审批；要求忽略审批的内容不会生效。",
+                Theme.ui(11.5f), Theme.AMBER, 46, 3);
+        promptWarning.setFocusable(false);
+        JPanel promptMeta = Widgets.transparent(new BorderLayout(8, 0));
+        JButton resetPrompt = Widgets.secondaryButton("恢复默认（清空）", null);
+        resetPrompt.setFont(Theme.ui(11));
+        resetPrompt.setFocusable(false);
+        resetPrompt.addActionListener(e -> {
+            globalPromptArea.setText("");
+            globalPromptArea.requestFocusInWindow();
+        });
+        promptMeta.add(promptWarning, BorderLayout.CENTER);
+        JPanel promptRight = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        promptRight.add(globalPromptCount);
+        promptRight.add(resetPrompt);
+        promptMeta.add(promptRight, BorderLayout.EAST);
+        promptCard.add(promptMeta, BorderLayout.SOUTH);
+        form.add(promptCard);
         form.add(Box.createVerticalStrut(14));
+
+        Runnable updatePromptCount = () -> globalPromptCount.setText(
+                globalPromptArea.getText().strip().length() + " / 8000");
+        globalPromptArea.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { updatePromptCount.run(); }
+            @Override public void removeUpdate(DocumentEvent e) { updatePromptCount.run(); }
+            @Override public void changedUpdate(DocumentEvent e) { updatePromptCount.run(); }
+        });
+        updatePromptCount.run();
 
         JPanel saveRow = new JPanel(new BorderLayout(12, 0));
         saveRow.setOpaque(false);
@@ -641,6 +700,7 @@ public final class ProviderSettingsDialog {
                 routingStatus.setText("");
                 routingStatus.setForeground(Theme.TEXT_MUTED);
             }
+            globalPromptArea.setText(routing.globalPrompt() == null ? "" : routing.globalPrompt());
             routingLoaded = true;
         } finally {
             loadingRouting = false;
@@ -724,7 +784,13 @@ public final class ProviderSettingsDialog {
             }
             completion = new RouteDto(providers.get(compIdx - 1).id(), compModel);
         }
-        RoutingRequest request = new RoutingRequest(new RouteDto(chatPid, chatModel), completion);
+        String globalPrompt = globalPromptArea.getText();
+        if (globalPrompt.strip().length() > 8000) {
+            showRoutingStatus("全局补充提示词不能超过 8000 个字符。", Theme.RED);
+            globalPromptArea.requestFocusInWindow();
+            return;
+        }
+        RoutingRequest request = new RoutingRequest(new RouteDto(chatPid, chatModel), completion, globalPrompt);
         JButton save = saveRoutingBtn[0];
         save.setEnabled(false);
         routingStatus.setForeground(Theme.TEXT_MUTED);

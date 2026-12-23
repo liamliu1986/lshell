@@ -38,7 +38,7 @@ class ConnectionTransferServiceTest {
         service.createFolder("生产环境/电商");
         service.create(new com.lshell.dto.ConnectionDtos.ConnectionRequest(
                 "Web-01", "10.0.0.11", 22, "root", AuthType.PASSWORD, "s3cret-pw", null, null,
-                HostKeyPolicy.ACCEPT_NEW, "生产环境/电商", "电商前端"));
+                HostKeyPolicy.ACCEPT_NEW, "生产环境/电商", "电商前端", "修改前必须备份"));
         service.create(new com.lshell.dto.ConnectionDtos.ConnectionRequest(
                 "DB-01", "10.0.0.12", 2222, "dba", AuthType.PASSWORD, "db-pw", null, null,
                 HostKeyPolicy.ACCEPT_NEW, null, null));
@@ -71,6 +71,7 @@ class ConnectionTransferServiceTest {
         assertEquals("root", web.username());
         assertEquals("生产环境/电商", web.group());
         assertEquals("电商前端", web.description());
+        assertEquals("修改前必须备份", web.aiRules());
         assertFalse(web.hasPassword());
 
         ConnectionDto db = target.service().list().stream()

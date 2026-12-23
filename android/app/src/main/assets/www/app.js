@@ -1,5 +1,10 @@
 'use strict';
 
+// Allow the pure Markdown/code helpers to be required by Node without a WebView.
+if (typeof window === 'undefined' && typeof globalThis !== 'undefined') {
+    globalThis.window = globalThis;
+}
+
 /* ============================================================================================
  * Native bridge helpers
  * ========================================================================================== */
@@ -1229,6 +1234,21 @@ function refreshWelcome() {
     if (!statusVisible) $('#welcome').classList.remove('hidden');
 }
 
+const AI_RULE_TEMPLATES = {
+    production: '生产环境：优先只读检查；任何修改、重启、删除或发布操作前说明影响和回滚方案，并先备份关键配置与数据；未经明确批准不得执行。',
+    test: '测试环境：可提出更直接的验证步骤；修改前说明影响，仍须逐项等待用户批准；结束后报告验证结果。'
+};
+
+function appendAiRuleTemplate(existing, template, maxLength) {
+    const current = String(existing == null ? '' : existing);
+    if (current.includes(template)) return { value: current, duplicate: true, tooLong: false };
+    const next = current.trim()
+        ? current + (current.endsWith('\n') ? '' : '\n') + template
+        : template;
+    if (next.length > maxLength) return { value: current, duplicate: false, tooLong: true };
+    return { value: next, duplicate: false, tooLong: false };
+}
+
 function openConnectionModal(existing, defaults) {
     const editing = !!existing;
     const e = existing || {};
@@ -1269,6 +1289,13 @@ function openConnectionModal(existing, defaults) {
         '<datalist id="cf-folder-list">' + folderOptions + '</datalist></div>' +
         '</div>' +
         '<div class="form-group"><label class="form-label">备注（可选）</label><input class="form-input" id="cf-desc" placeholder="备注信息" value="' + esc(e.description || '') + '"></div>' +
+        '<div class="form-group"><label class="form-label" for="cf-ai-rules">AI 连接级补充规则（可选）</label>' +
+        '<textarea class="form-textarea" id="cf-ai-rules" rows="4" maxlength="4000" placeholder="例如：所有变更必须先备份；禁止重启服务">' + esc(e.aiRules || '') + '</textarea>' +
+        '<div class="prompt-template-row"><div class="prompt-template-buttons">' +
+        '<button class="mini-btn" type="button" data-ai-rule-template="production">生产环境</button>' +
+        '<button class="mini-btn" type="button" data-ai-rule-template="test">测试环境</button>' +
+        '</div><span class="prompt-count" id="cf-ai-rules-count">0 / 4000</span></div>' +
+        '<div class="form-hint">模板仅追加到现有规则，代表操作偏好，不代表任何操作已获授权；不能跳过本地风险检查、命令确认或人工审批。</div></div>' +
         '<div class="form-hint">主机密钥默认采用“首次信任”并记录在本机 known_hosts；如服务器密钥变化将拒绝连接。</div>' +
         '</div>' +
         '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
@@ -1280,6 +1307,30 @@ function openConnectionModal(existing, defaults) {
             const isKey = authSel.value === 'PRIVATE_KEY';
             $('#cf-key-group').style.display = isKey ? '' : 'none';
             $('#cf-pass-group').style.display = isKey ? 'none' : '';
+        });
+        const rulesInput = $('#cf-ai-rules');
+        const rulesCount = $('#cf-ai-rules-count');
+        const updateRulesCount = () => { rulesCount.textContent = rulesInput.value.length + ' / 4000'; };
+        rulesInput.addEventListener('input', updateRulesCount);
+        updateRulesCount();
+        root.querySelectorAll('[data-ai-rule-template]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const template = AI_RULE_TEMPLATES[btn.dataset.aiRuleTemplate];
+                const result = appendAiRuleTemplate(rulesInput.value, template, 4000);
+                if (result.duplicate) {
+                    toast('该模板已在规则中', 'success');
+                    return;
+                }
+                if (result.tooLong) {
+                    $('#conn-error').textContent = '追加后将超过 4000 个字符，请先精简现有规则。';
+                    return;
+                }
+                $('#conn-error').textContent = '';
+                rulesInput.value = result.value;
+                updateRulesCount();
+                rulesInput.focus();
+                rulesInput.setSelectionRange(rulesInput.value.length, rulesInput.value.length);
+            });
         });
         $('#cf-save').addEventListener('click', async () => {
             const errBox = $('#conn-error');
@@ -1311,12 +1362,15 @@ function openConnectionModal(existing, defaults) {
             const passphrase = authTypeVal === 'PRIVATE_KEY' ? (typedPhrase ? typedPhrase : null) : null;
             const keyPath = authTypeVal === 'PRIVATE_KEY' ? $('#cf-keypath').value.trim() : null;
             if (authTypeVal === 'PRIVATE_KEY' && !keyPath) { errBox.textContent = '私钥认证需要填写私钥文件路径。'; return; }
+            const aiRules = rulesInput.value.trim();
+            if (aiRules.length > 4000) { errBox.textContent = 'AI 连接级补充规则不能超过 4000 个字符。'; return; }
             const payload = {
                 name, host, port, username: user, authType: authTypeVal,
                 password, privateKeyPath: keyPath, passphrase,
                 hostKeyPolicy: $('#cf-policy').value,
                 group: $('#cf-group').value.trim(),
-                description: $('#cf-desc').value.trim()
+                description: $('#cf-desc').value.trim(),
+                aiRules
             };
             const btn = $('#cf-save');
             btn.disabled = true;
@@ -1674,6 +1728,7 @@ function renderRoutingTab(body) {
     }
     const compProviderId = providers.find(p => p.id === completion.providerId) ? completion.providerId : '';
     const compModel = compProviderId ? (completion.model || '') : '';
+    const globalPrompt = typeof state.routing.globalPrompt === 'string' ? state.routing.globalPrompt : '';
 
     const providerOptions = (selectedId, includeFollow) => {
         let html = includeFollow ? '<option value="">跟随对话模型（默认）</option>' : '';
@@ -1694,8 +1749,16 @@ function renderRoutingTab(body) {
         '<div class="form-group"><label class="form-label">供应商</label><select class="form-select" id="rt-comp-provider">' + providerOptions(compProviderId, true) + '</select></div>' +
         '<div class="form-group"><label class="form-label">模型</label><input class="form-input" id="rt-comp-model" list="rt-comp-models" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入或选择模型名称" value="' + esc(compModel) + '">' +
         '<datalist id="rt-comp-models"></datalist></div></div>' +
+        '<div class="route-card prompt-card">' +
+        '<div class="route-title">全局 AI 补充提示词</div>' +
+        '<div class="route-desc">对所有连接的 AI 对话生效；连接级规则会与全局偏好共同提供给模型。</div>' +
+        '<div class="form-group"><textarea class="form-textarea" id="rt-global-prompt" rows="5" maxlength="8000" placeholder="可选：例如：回答使用中文；先给出结论，再列出操作步骤。">' + esc(globalPrompt) + '</textarea></div>' +
+        '<div class="prompt-template-row"><span class="prompt-warning">自定义提示词只约束回答风格和操作偏好，不能替代本地风险检查、命令确认和人工审批，也不能绕过审批。</span>' +
+        '<span class="prompt-count" id="rt-prompt-count">0 / 8000</span></div>' +
+        '<div class="prompt-actions"><button class="btn small" id="rt-reset-prompt" type="button">恢复默认（清空）</button></div>' +
+        '</div>' +
         '<div class="form-error" id="rt-error"></div>' +
-        '<div class="settings-foot"><button class="btn primary" id="rt-save">保存路由设置</button></div>' +
+        '<div class="settings-foot"><button class="btn primary" id="rt-save" type="button">保存路由设置</button></div>' +
         '<div class="settings-note">配置文件位置：应用私有目录下的 lshell.json（或桌面端 ~/.lshell 目录）。</div>';
 
     const fillDatalist = (providerId, datalistId) => {
@@ -1705,6 +1768,18 @@ function renderRoutingTab(body) {
     };
     fillDatalist(chatProviderId, 'rt-chat-models');
     fillDatalist(compProviderId, 'rt-comp-models');
+
+    const promptInput = $('#rt-global-prompt');
+    const promptCount = $('#rt-prompt-count');
+    const updatePromptCount = () => { promptCount.textContent = promptInput.value.length + ' / 8000'; };
+    promptInput.addEventListener('input', updatePromptCount);
+    updatePromptCount();
+    $('#rt-reset-prompt').addEventListener('click', () => {
+        promptInput.value = '';
+        updatePromptCount();
+        promptInput.focus();
+        toast('已清空输入框，点击“保存路由设置”后生效');
+    });
 
     $('#rt-chat-provider').addEventListener('change', e => {
         const p = providers.find(x => x.id === e.target.value);
@@ -1723,10 +1798,13 @@ function renderRoutingTab(body) {
         const cm = $('#rt-chat-model').value.trim();
         const compP = $('#rt-comp-provider').value;
         const compM = $('#rt-comp-model').value.trim();
+        const globalPromptValue = promptInput.value.trim();
         if (!cp || !cm) { errBox.textContent = '请为对话模型选择供应商并填写模型名称。'; return; }
+        if (globalPromptValue.length > 8000) { errBox.textContent = '全局 AI 补充提示词不能超过 8000 个字符。'; return; }
         const payload = {
             chat: { providerId: cp, model: cm },
-            completion: (compP && compM) ? { providerId: compP, model: compM } : { providerId: '', model: '' }
+            completion: (compP && compM) ? { providerId: compP, model: compM } : { providerId: '', model: '' },
+            globalPrompt: globalPromptValue
         };
         const btn = $('#rt-save');
         btn.disabled = true;
@@ -1754,12 +1832,67 @@ function renderInlineMd(text) {
     return s;
 }
 
-function renderMarkdown(md) {
+function replaceFencedCodeBlocks(source, replace) {
+    let result = '';
+    let copiedUntil = 0;
+    let searchFrom = 0;
+    while (searchFrom < source.length) {
+        const start = source.indexOf('```', searchFrom);
+        if (start < 0) break;
+        let openerEnd = start;
+        while (source[openerEnd] === '`') openerEnd++;
+        const fenceLength = openerEnd - start;
+        const openingLineEnd = source.indexOf('\n', openerEnd);
+        if (openingLineEnd < 0) break;
+        const contentStart = openingLineEnd + 1;
+
+        let closeStart = -1;
+        let closeEnd = -1;
+        let candidate = contentStart;
+        while (candidate < source.length) {
+            const runStart = source.indexOf('```', candidate);
+            if (runStart < 0) break;
+            let runEnd = runStart;
+            while (source[runEnd] === '`') runEnd++;
+            if (runEnd - runStart >= fenceLength) {
+                closeStart = runStart;
+                closeEnd = runEnd;
+                break;
+            }
+            candidate = runEnd;
+        }
+        if (closeStart < 0) break;
+
+        const code = source.slice(contentStart, closeStart).replace(/\n$/, '');
+        result += source.slice(copiedUntil, start);
+        result += replace(code);
+        copiedUntil = closeEnd;
+        searchFrom = closeEnd;
+    }
+    return result + source.slice(copiedUntil);
+}
+
+function extractMarkdownCodeBlocks(md) {
+    const source = String(md == null ? '' : md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const blocks = [];
+    replaceFencedCodeBlocks(source, code => {
+        blocks.push(code);
+        return '';
+    });
+    return blocks;
+}
+
+function copyButtonHtml(kind, entryIndex, extra, label) {
+    return '<button type="button" class="ai-copy-btn" data-chat-copy="' + kind + '" data-e="' +
+        entryIndex + '"' + (extra || '') + '>' + (label || '复制') + '</button>';
+}
+
+function renderMarkdown(md, entryIndex) {
     const source = String(md == null ? '' : md).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     if (!source.trim()) return '';
     const codeBlocks = [];
-    const withPlaceholders = source.replace(/```[^\n]*\n?([\s\S]*?)```/g, (m, code) => {
-        codeBlocks.push(code.replace(/\n$/, ''));
+    const withPlaceholders = replaceFencedCodeBlocks(source, code => {
+        codeBlocks.push(code);
         return '\n\u0000CODE' + (codeBlocks.length - 1) + '\u0000\n';
     });
     const lines = withPlaceholders.split('\n');
@@ -1771,7 +1904,11 @@ function renderMarkdown(md) {
         const line = lines[i];
         const ph = line.match(/^\u0000CODE(\d+)\u0000$/);
         if (ph) {
-            html += '<pre><code>' + esc(codeBlocks[parseInt(ph[1], 10)]) + '</code></pre>';
+            const codeIndex = parseInt(ph[1], 10);
+            const copy = entryIndex == null ? '' : copyButtonHtml('code', entryIndex,
+                ' data-code="' + codeIndex + '"', '复制代码');
+            html += '<div class="md-code-block">' + copy + '<pre><code>' +
+                esc(codeBlocks[codeIndex]) + '</code></pre></div>';
             i++;
             continue;
         }
@@ -2133,27 +2270,34 @@ function toolCardHtml(entry, ti) {
             '<button class="btn success small" data-texec="1" data-e="' + entry._idx + '" data-t="' + ti + '">执行</button>' +
             '</div>';
     }
+    const copyCommand = copyButtonHtml('command', entry._idx, ' data-t="' + ti + '"', '复制命令');
+    const copyExplanation = c.explanation
+        ? copyButtonHtml('explanation', entry._idx, ' data-t="' + ti + '"', '复制解释') : '';
+    const copyResult = copyButtonHtml('result', entry._idx, ' data-t="' + ti + '"', '复制结果');
     let resultHtml = '';
     if (tool.status === 'done') {
+        const resultHead = '<div class="tool-result-head"><span>执行结果</span>' + copyResult + '</div>';
         if (tool.result) {
             const r = tool.result;
             const failed = tool.error;
             let note = '';
             if (r.timedOut) note = '命令执行超时，已终止。';
-            else if (r.truncated) note = '输出过长，已截断（AI 收到的内容与界面一致）。';
+            else if (r.truncated) note = '输出过长，接收结果已截断；复制和导出仅包含实际收到的内容。';
             let output = r.output || '';
-            if (output.length > 3000) output = output.substring(0, 3000) + '\n…[界面仅显示前 3000 个字符，完整结果已提供给 AI]';
+            if (output.length > 3000) output = output.substring(0, 3000) + '\n…[界面仅显示前 3000 个字符，完整结果可复制或导出]';
             if (!output.trim()) output = '（无输出）';
-            resultHtml = '<div class="tool-result' + (failed ? ' error' : '') + '">' +
+            resultHtml = '<div class="tool-result' + (failed ? ' error' : '') + '">' + resultHead +
                 (note ? '<div class="tool-note' + (failed ? ' error' : '') + '">' + esc(note) + '</div>' : '') +
                 '<pre class="tool-output' + (failed ? ' error' : '') + '">' + esc(output.trimEnd()) + '</pre></div>';
         } else {
-            resultHtml = '<div class="tool-result error"><div class="tool-note error">' + esc(tool.resultMessage || '执行失败') + '</div></div>';
+            resultHtml = '<div class="tool-result error">' + resultHead +
+                '<div class="tool-note error">' + esc(tool.resultMessage || '执行失败') + '</div></div>';
         }
     }
     return '<div class="tool-card">' +
         '<div class="tool-head"><span class="tool-title">› 请求执行命令</span>' + badgeHtml + '</div>' +
         (entry.target ? '<div class="tool-target">目标：' + esc(entry.target) + '</div>' : '') +
+        '<div class="tool-copy-row">' + copyCommand + copyExplanation + '</div>' +
         '<div class="tool-cmd">$ ' + esc(c.command) + '</div>' +
         (c.explanation ? '<div class="tool-explain">' + esc(c.explanation) + '</div>' : '') +
         actions + resultHtml + '</div>';
@@ -2169,11 +2313,17 @@ function renderAi() {
     ai.entries.forEach((entry, ei) => {
         entry._idx = ei;
         if (entry.type === 'user') {
-            html += '<div class="msg-row user"><div class="user-target">目标：' + esc(entry.target || '当前连接') + '</div><div class="bubble-user">' + esc(entry.text) + '</div></div>';
+            html += '<div class="msg-row user"><div class="user-target">目标：' + esc(entry.target || '当前连接') +
+                '</div><div class="user-main"><div class="bubble-user">' + esc(entry.text) + '</div>' +
+                '<div class="msg-actions user-actions">' + copyButtonHtml('user', ei, '', '复制消息') +
+                '</div></div></div>';
         } else if (entry.type === 'assistant') {
             html += '<div class="msg-row"><div class="avatar-ai">✦</div><div class="msg-col">';
             if (entry.target) html += '<div class="ai-target-badge">目标：' + esc(entry.target) + '</div>';
-            if (entry.content && entry.content.trim()) html += '<div class="md-body">' + renderMarkdown(entry.content) + '</div>';
+            if (entry.content && entry.content.trim()) {
+                html += '<div class="md-body">' + renderMarkdown(entry.content, ei) + '</div>' +
+                    '<div class="msg-actions">' + copyButtonHtml('reply', ei, '', '复制回复') + '</div>';
+            }
             if (entry.tools && entry.tools.length) {
                 entry.tools.forEach((t, ti) => { html += toolCardHtml(entry, ti); });
             }
@@ -2188,6 +2338,186 @@ function renderAi() {
     }
     box.innerHTML = html;
     scrollAiToBottom();
+}
+
+function historyScopeMatches(sessionId, connectionId, item) {
+    // Older records may lack scope metadata. Never fall back to an explicitly
+    // different host/session when matching a multi-host conversation.
+    if (sessionId != null && item.sessionId != null && item.sessionId !== sessionId) return false;
+    if (connectionId != null && item.connectionId != null && item.connectionId !== connectionId) return false;
+    return true;
+}
+
+function findHistoryToolContent(history, callId, entry, call, occurrence = 0) {
+    if (!Array.isArray(history) || !callId) return '';
+    const sessionId = (call && call.sessionId) || (entry && entry.sessionId);
+    const connectionId = (call && call.connectionId) || (entry && entry.connectionId);
+    let matched = 0;
+    for (let i = 0; i < history.length; i++) {
+        const item = history[i];
+        if (!item || item.role !== 'tool' || item.toolCallId !== callId) continue;
+        if (!historyScopeMatches(sessionId, connectionId, item)) continue;
+        if (matched === occurrence) return item.content || '';
+        matched++;
+    }
+    return '';
+}
+
+function toolCallOccurrence(entries, entryIndex, toolIndex) {
+    const list = Array.isArray(entries) ? entries : [];
+    const entry = list[entryIndex];
+    const tool = entry && entry.tools && entry.tools[toolIndex];
+    const call = tool && tool.call;
+    if (!call || !call.id) return 0;
+    const sessionId = call.sessionId || entry.sessionId;
+    const connectionId = call.connectionId || entry.connectionId;
+    let occurrence = 0;
+    for (let ei = 0; ei <= entryIndex && ei < list.length; ei++) {
+        const otherEntry = list[ei];
+        if (!otherEntry || otherEntry.type !== 'assistant') continue;
+        const tools = otherEntry.tools || [];
+        for (let ti = 0; ti < tools.length; ti++) {
+            if (ei === entryIndex && ti === toolIndex) return occurrence;
+            const otherCall = tools[ti] && tools[ti].call;
+            if (!otherCall || otherCall.id !== call.id) continue;
+            const otherSession = otherCall.sessionId || otherEntry.sessionId;
+            const otherConnection = otherCall.connectionId || otherEntry.connectionId;
+            if (historyScopeMatches(sessionId, connectionId, {
+                sessionId: otherSession, connectionId: otherConnection
+            })) occurrence++;
+        }
+    }
+    return occurrence;
+}
+
+function toolResultCopyText(entry, tool, history, occurrence = 0) {
+    if (tool.result) return historyTextFromResult(tool.result);
+    if (tool.resultMessage) return tool.resultMessage;
+    return findHistoryToolContent(history, tool.call && tool.call.id, entry, tool.call, occurrence);
+}
+
+function toolStatusMarkdown(tool) {
+    if (tool.status === 'pending') return '等待批准';
+    if (tool.status === 'executing') return '正在执行';
+    if (tool.status === 'rejected') return '已拒绝';
+    if (tool.result) {
+        const r = tool.result;
+        let status = r.timedOut ? '执行超时' : (r.exitCode === 0 ? '执行成功' : '执行失败');
+        status += '；exit ' + r.exitCode + '；耗时 ' + fmtTime(r.durationMs);
+        if (r.truncated) status += '；结果本身已被标记为截断';
+        return status;
+    }
+    return '执行失败' + (tool.resultMessage ? '：' + tool.resultMessage : '');
+}
+
+function markdownFenceFor(code, info) {
+    const source = String(code == null ? '' : code);
+    let fence = '```';
+    while (source.includes(fence)) fence += '`';
+    return fence + (info || '') + '\n' + source + (source.endsWith('\n') ? '' : '\n') + fence;
+}
+
+// Pure formatter: never reads rendered DOM, so truncated display text cannot leak into exports.
+function buildAiMarkdown(entries, history) {
+    const list = Array.isArray(entries) ? entries : [];
+    let out = '# AI 对话记录\n\n';
+    list.forEach((entry, ei) => {
+        if (entry.type === 'user') {
+            out += '## 用户消息\n\n';
+            if (entry.target) out += '目标：' + entry.target + '\n\n';
+            out += String(entry.text || '') + '\n\n';
+            return;
+        }
+        if (entry.type === 'notice') {
+            out += '## 系统通知\n\n' + String(entry.text || '') + '\n\n';
+            return;
+        }
+        if (entry.type !== 'assistant') return;
+        out += '## AI 回复\n\n';
+        if (entry.target) out += '目标：' + entry.target + '\n\n';
+        out += (entry.content && entry.content.trim() ? String(entry.content) : '（无文本回复）') + '\n\n';
+        (entry.tools || []).forEach((tool, ti) => {
+            const call = tool.call || {};
+            out += '### 命令 ' + (ti + 1) + '\n\n';
+            if (entry.target) out += '目标：' + entry.target + '\n\n';
+            out += '命令：\n\n' + markdownFenceFor(call.command, 'bash') + '\n\n';
+            if (call.explanation) out += '解释：\n\n' + String(call.explanation) + '\n\n';
+            out += '执行状态：' + toolStatusMarkdown(tool) + '\n\n';
+            if (tool.result) {
+                out += '实际接收输出：\n\n' + markdownFenceFor(tool.result.output || '', 'text') + '\n\n';
+            } else {
+                const historyContent = findHistoryToolContent(history, call.id, entry, call,
+                    toolCallOccurrence(list, ei, ti));
+                const note = historyContent || tool.resultMessage || '';
+                if (note) out += '结果说明：\n\n' + note + '\n\n';
+            }
+        });
+    });
+    return out;
+}
+
+function copyChatText(text, successMessage) {
+    const value = String(text == null ? '' : text);
+    if (!value) {
+        toast('暂无可复制的内容', 'error');
+        return;
+    }
+    try {
+        if (window.LshellNative && typeof window.LshellNative.copyChatText === 'function') {
+            window.LshellNative.copyChatText(value);
+            return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(value).then(() => toast(successMessage || '已复制', 'success'))
+                .catch(() => toast('复制失败', 'error'));
+            return;
+        }
+    } catch (err) {
+        toast('复制失败：' + (err.message || err), 'error');
+        return;
+    }
+    toast('当前环境不支持复制', 'error');
+}
+
+function copyChatPart(kind, entryIndex, toolIndex, codeIndex) {
+    const entry = ai.entries[entryIndex];
+    if (!entry) return;
+    if (kind === 'user' || kind === 'reply') {
+        copyChatText(entry.content != null ? entry.content : entry.text);
+        return;
+    }
+    if (kind === 'code') {
+        const blocks = extractMarkdownCodeBlocks(entry.content);
+        if (codeIndex >= 0 && codeIndex < blocks.length) copyChatText(blocks[codeIndex]);
+        return;
+    }
+    const tool = entry.tools && entry.tools[toolIndex];
+    if (!tool || !tool.call) return;
+    if (kind === 'command') copyChatText(tool.call.command);
+    else if (kind === 'explanation') copyChatText(tool.call.explanation);
+    else if (kind === 'result') {
+        copyChatText(toolResultCopyText(entry, tool, ai.history,
+            toolCallOccurrence(ai.entries, entryIndex, toolIndex)));
+    }
+}
+
+function exportAiChat() {
+    if (!ai.entries.length) {
+        toast('当前对话还没有内容', 'error');
+        return;
+    }
+    const markdown = buildAiMarkdown(ai.entries, ai.history);
+    try {
+        if (window.LshellNative && typeof window.LshellNative.exportChatMarkdown === 'function') {
+            window.LshellNative.exportChatMarkdown(markdown);
+            toast('请选择 Markdown 文件的保存位置');
+            return;
+        }
+    } catch (err) {
+        toast('导出失败：' + (err.message || err), 'error');
+        return;
+    }
+    toast('当前环境不支持导出', 'error');
 }
 
 function submitChat() {
@@ -3053,6 +3383,7 @@ function bindEvents() {
     $('#terminal').addEventListener('wheel', handleTerminalWheel, { passive: false, capture: true });
 
     $('#ai-new-chat').addEventListener('click', newChat);
+    $('#ai-export-chat').addEventListener('click', exportAiChat);
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
     $('#ai-send').addEventListener('click', submitChat);
     $('#ai-target-btn').addEventListener('click', showAiTargetPicker);
@@ -3069,6 +3400,14 @@ function bindEvents() {
         if (item) chooseAiMention(parseInt(item.dataset.aiMention, 10));
     });
     $('#ai-messages').addEventListener('click', e => {
+        const copyBtn = e.target.closest('[data-chat-copy]');
+        if (copyBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            copyChatPart(copyBtn.dataset.chatCopy, parseInt(copyBtn.dataset.e, 10),
+                parseInt(copyBtn.dataset.t, 10), parseInt(copyBtn.dataset.code, 10));
+            return;
+        }
         const suggest = e.target.closest('[data-suggest]');
         if (suggest) {
             if (!liveSessionId()) { toast('请先连接一台服务器：AI 助手需要 SSH 会话上下文才能工作。', 'error'); return; }
@@ -3144,17 +3483,30 @@ async function loadAll() {
     renderAi();
 }
 
-window.addEventListener('DOMContentLoaded', () => {
-    bindEvents();
-    showWelcome();
-    const preload = (document.fonts && document.fonts.load)
-        ? Promise.all([
-            document.fonts.load('13px "Lshell Nerd Mono"'),
-            document.fonts.load('700 13px "Lshell Nerd Mono"')
-        ]).catch(() => {})
-        : Promise.resolve();
-    preload.then(loadAll).then(() => {
-        // Automatic startup update check (silent when offline or already up to date).
-        setTimeout(() => checkForUpdates(false), 1200);
-    }).catch(err => toast('初始化失败：' + (err.message || err), 'error'));
-});
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        extractMarkdownCodeBlocks,
+        buildAiMarkdown,
+        findHistoryToolContent,
+        toolCallOccurrence,
+        toolResultCopyText,
+        appendAiRuleTemplate
+    };
+}
+
+if (typeof document !== 'undefined') {
+    window.addEventListener('DOMContentLoaded', () => {
+        bindEvents();
+        showWelcome();
+        const preload = (document.fonts && document.fonts.load)
+            ? Promise.all([
+                document.fonts.load('13px "Lshell Nerd Mono"'),
+                document.fonts.load('700 13px "Lshell Nerd Mono"')
+            ]).catch(() => {})
+            : Promise.resolve();
+        preload.then(loadAll).then(() => {
+            // Automatic startup update check (silent when offline or already up to date).
+            setTimeout(() => checkForUpdates(false), 1200);
+        }).catch(err => toast('初始化失败：' + (err.message || err), 'error'));
+    });
+}

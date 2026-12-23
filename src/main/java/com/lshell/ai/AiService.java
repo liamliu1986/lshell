@@ -53,7 +53,9 @@ public class AiService {
         SessionInfo info = sessions.sessionInfo(request.sessionId());
         ResolvedRoute route = resolveChatRoute();
         List<ChatTurn> turns = convertTurns(historyForSession(request.messages(), request.sessionId()));
-        String systemPrompt = AiPrompts.chatSystem(info, request.context());
+        String connectionRules = connectionRules(info.connectionId());
+        String systemPrompt = AiPrompts.chatSystem(info, request.context(),
+                providers.globalPrompt(), connectionRules);
         AiChatResult result = clients.forProtocol(route.runtime().protocol())
                 .chat(route.runtime(), route.model(), systemPrompt, turns, true, CHAT_MAX_TOKENS, 0.2);
         List<ToolCallDto> toolCalls = result.toolCalls().stream()
@@ -98,6 +100,17 @@ public class AiService {
                         List.of(new ChatTurn("user", userPrompt)), false, COMPLETION_MAX_TOKENS, 0.1);
         List<CompletionSuggestion> suggestions = CompletionPostProcessor.process(input, cursor, result.content());
         return new CompleteResponse(suggestions, route.model());
+    }
+
+    String connectionRules(String connectionId) {
+        if (connectionId == null || connectionId.isBlank()) {
+            return null;
+        }
+        return store.read(state -> state.getConnections().stream()
+                .filter(c -> connectionId.equals(c.getId()))
+                .map(com.lshell.model.ConnectionProfile::getAiRules)
+                .filter(rules -> rules != null && !rules.isBlank())
+                .findFirst().orElse(null));
     }
 
     private ResolvedRoute resolveChatRoute() {

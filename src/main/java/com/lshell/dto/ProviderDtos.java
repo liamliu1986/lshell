@@ -39,10 +39,16 @@ public final class ProviderDtos {
     ) {
     }
 
-    public record RoutingDto(RouteDto chat, RouteDto completion) {
+    public record RoutingDto(RouteDto chat, RouteDto completion, String globalPrompt) {
+        public RoutingDto(RouteDto chat, RouteDto completion) {
+            this(chat, completion, "");
+        }
     }
 
-    public record RoutingRequest(RouteDto chat, RouteDto completion) {
+    public record RoutingRequest(RouteDto chat, RouteDto completion, String globalPrompt) {
+        public RoutingRequest(RouteDto chat, RouteDto completion) {
+            this(chat, completion, null);
+        }
     }
 
     public record ProviderRuntime(

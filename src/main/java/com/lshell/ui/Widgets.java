@@ -191,7 +191,7 @@ public final class Widgets {
         String value = text == null ? "" : text;
         JTextArea area = new JTextArea(value);
         area.setEditable(false);
-        area.setFocusable(false);
+        area.setFocusable(true);
         area.setOpaque(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);

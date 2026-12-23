@@ -140,6 +140,7 @@ public final class ConnectionTransferService {
             }
             node.put("group", dto.group() == null ? "" : dto.group());
             node.put("description", dto.description() == null ? "" : dto.description());
+            node.put("aiRules", dto.aiRules() == null ? "" : dto.aiRules());
             node.put("hostKeyPolicy", dto.hostKeyPolicy() == null
                     ? HostKeyPolicy.ACCEPT_NEW.name() : dto.hostKeyPolicy().name());
 
@@ -282,6 +283,10 @@ public final class ConnectionTransferService {
             if (description.isBlank()) {
                 description = null;
             }
+            String aiRules = node.path("aiRules").asText("");
+            if (aiRules.isBlank()) {
+                aiRules = null;
+            }
             String key = secretKey(name, host, port, username);
             if (!existing.add(key)) {
                 skipped++;
@@ -301,7 +306,7 @@ public final class ConnectionTransferService {
             }
             try {
                 connections.createImported(new ConnectionRequest(name, host, port, username, authType, password,
-                        privateKeyPath, keyPassphrase, policy, group, description));
+                        privateKeyPath, keyPassphrase, policy, group, description, aiRules));
                 imported++;
             } catch (RuntimeException ex) {
                 skipped++;

@@ -28,16 +28,29 @@ import org.commonmark.node.Text;
 import org.commonmark.node.ThematicBreak;
 import org.commonmark.parser.Parser;
 
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
+import javax.swing.KeyStroke;
+import javax.swing.Timer;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
@@ -74,11 +87,63 @@ public class MarkdownView extends JComponent {
     private final List<VisualRule> rules = new ArrayList<>();
     private final List<VisualBar> bars = new ArrayList<>();
     private final List<VisualMarker> markers = new ArrayList<>();
+    private final List<SelectableRow> selectableRows = new ArrayList<>();
+    private final List<JButton> codeCopyButtons = new ArrayList<>();
+    private String markdown = "";
     private int laidOutWidth = -1;
     private int contentHeight = 0;
+    private int selectionStart = -1;
+    private int selectionEnd = -1;
+    private int pressAnchor = -1;
 
     public MarkdownView() {
         setOpaque(false);
+        setFocusable(true);
+        setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
+        installSelectionActions();
+        MouseAdapter selectionMouse = new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    showCopyMenu(e);
+                    return;
+                }
+                if (e.getButton() != MouseEvent.BUTTON1) {
+                    return;
+                }
+                requestFocusInWindow();
+                pressAnchor = indexAt(e.getX(), e.getY());
+                selectionStart = pressAnchor;
+                selectionEnd = pressAnchor;
+                repaint();
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (pressAnchor < 0) {
+                    return;
+                }
+                selectionStart = pressAnchor;
+                selectionEnd = indexAt(e.getX(), e.getY());
+                repaint();
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (e.isPopupTrigger()) {
+                    showCopyMenu(e);
+                    return;
+                }
+                if (e.getButton() == MouseEvent.BUTTON1 && pressAnchor >= 0) {
+                    selectionStart = pressAnchor;
+                    selectionEnd = indexAt(e.getX(), e.getY());
+                    pressAnchor = -1;
+                    repaint();
+                }
+            }
+        };
+        addMouseListener(selectionMouse);
+        addMouseMotionListener(selectionMouse);
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -97,8 +162,126 @@ public class MarkdownView extends JComponent {
         setMarkdown(markdown);
     }
 
+    private void installSelectionActions() {
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_C,
+                InputEvent.CTRL_DOWN_MASK), "lshell.copy-markdown-selection");
+        getActionMap().put("lshell.copy-markdown-selection", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                copySelection();
+            }
+        });
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_A,
+                InputEvent.CTRL_DOWN_MASK), "lshell.select-all-markdown");
+        getActionMap().put("lshell.select-all-markdown", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                selectAll();
+            }
+        });
+    }
+
+    private void showCopyMenu(MouseEvent e) {
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem copy = new JMenuItem("复制选中文本");
+        copy.setEnabled(hasSelection());
+        copy.addActionListener(a -> copySelection());
+        menu.add(copy);
+        JMenuItem all = new JMenuItem("复制整段 Markdown 原文");
+        all.addActionListener(a -> copyText(markdown));
+        menu.add(all);
+        menu.show(this, e.getX(), e.getY());
+    }
+
+    private boolean hasSelection() {
+        return selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd;
+    }
+
+    private void selectAll() {
+        selectionStart = 0;
+        selectionEnd = plainText().length();
+        repaint();
+    }
+
+    private void copySelection() {
+        if (!hasSelection()) {
+            copyText(markdown);
+            return;
+        }
+        String all = plainText();
+        int from = Math.max(0, Math.min(all.length(), Math.min(selectionStart, selectionEnd)));
+        int to = Math.max(from, Math.min(all.length(), Math.max(selectionStart, selectionEnd)));
+        copyText(all.substring(from, to));
+    }
+
+    private static void copyText(String text) {
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new StringSelection(text == null ? "" : text), null);
+        } catch (IllegalStateException ignored) {
+            // The clipboard can be temporarily owned by another application.
+        }
+    }
+
+    public String plainText() {
+        if (selectableRows.isEmpty() && laidOutWidth < 0) {
+            layoutTo(Math.max(140, getWidth()));
+        }
+        StringBuilder out = new StringBuilder();
+        for (SelectableRow row : selectableRows) {
+            appendSeparator(out, row);
+            out.append(row.text);
+        }
+        int end = out.length();
+        while (end > 0 && Character.isWhitespace(out.charAt(end - 1))) {
+            end--;
+        }
+        return out.substring(0, end);
+    }
+
+    private void appendSeparator(StringBuilder out, SelectableRow row) {
+        if (out.isEmpty()) {
+            return;
+        }
+        out.append(separatorFor(row));
+    }
+
+    private static String separatorFor(SelectableRow row) {
+        if (row.blockStart) {
+            return "\n\n";
+        }
+        if (row.code) {
+            // Wrapped visual continuation belongs to the same original source line.
+            return row.sourceLineStart ? "\n" : "";
+        }
+        if (row.forcedBreak) {
+            return "\n";
+        }
+        return row.softSpace ? " " : "";
+    }
+
+    private int indexAt(int x, int y) {
+        if (selectableRows.isEmpty()) {
+            return 0;
+        }
+        for (SelectableRow row : selectableRows) {
+            int rowBottom = row.y + row.height + 3;
+            if (y <= rowBottom || row == selectableRows.get(selectableRows.size() - 1)) {
+                return row.globalStart + row.indexAt(x);
+            }
+            if (y < row.y) {
+                return row.globalStart;
+            }
+        }
+        return plainText().length();
+    }
+
     public void setMarkdown(String markdown) {
-        this.blocks = parse(markdown);
+        this.markdown = markdown == null ? "" : markdown;
+        this.blocks = parse(this.markdown);
+        this.selectionStart = -1;
+        this.selectionEnd = -1;
+        this.pressAnchor = -1;
         this.laidOutWidth = -1;
         int w = getWidth() > 0 ? getWidth() : (getParent() != null && getParent().getWidth() > 0
                 ? getParent().getWidth() : 440);
@@ -160,10 +343,27 @@ public class MarkdownView extends JComponent {
                 g2.setFont(Theme.mono(CODE_SIZE));
                 FontMetrics fm = g2.getFontMetrics();
                 g2.setColor(CODE_FG);
-                int baseline = box.y + 8 + fm.getAscent();
+                int baseline = box.y + 25 + fm.getAscent();
                 for (String line : box.lines) {
                     g2.drawString(line, box.x + 11, baseline);
                     baseline += fm.getHeight() + 2;
+                }
+            }
+            if (hasSelection()) {
+                int from = Math.min(selectionStart, selectionEnd);
+                int to = Math.max(selectionStart, selectionEnd);
+                g2.setColor(new Color(59, 130, 246, 85));
+                for (SelectableRow row : selectableRows) {
+                    int start = Math.max(from, row.globalStart);
+                    int end = Math.min(to, row.globalStart + row.length());
+                    if (end <= start) {
+                        continue;
+                    }
+                    int x1 = row.xForIndex(start - row.globalStart);
+                    int x2 = row.xForIndex(end - row.globalStart);
+                    int top = row.y - 1;
+                    int height = row.code ? row.ascent + 5 : row.height;
+                    g2.fillRect(Math.min(x1, x2), top, Math.max(3, Math.abs(x2 - x1)), height);
                 }
             }
             for (VisualMarker marker : markers) {
@@ -518,6 +718,11 @@ public class MarkdownView extends JComponent {
         rules.clear();
         bars.clear();
         markers.clear();
+        selectableRows.clear();
+        for (JButton button : codeCopyButtons) {
+            remove(button);
+        }
+        codeCopyButtons.clear();
 
         int contentWidth = safeWidth - 2;
         int y = 2;
@@ -543,6 +748,7 @@ public class MarkdownView extends JComponent {
                 int maxTextWidth = Math.max(60, contentWidth - pb.indent() - 8);
                 Wrapped wrapped = wrap(pb.runs(), maxTextWidth);
                 int lineTop = y;
+                boolean newBlockStart = any;
                 // Align the marker with the first visual line.
                 if (pb.marker() != null && !wrapped.lines.isEmpty()) {
                     Line first = wrapped.lines.get(0);
@@ -550,8 +756,20 @@ public class MarkdownView extends JComponent {
                     markers.add(new VisualMarker(pb.marker(), 3 + pb.indent() - 14, baseline,
                             Theme.uiBold(12), MARKER_COLOR));
                 }
-                for (Line l : wrapped.lines) {
-                    lines.add(new VisualLine(lineTop + l.y, 3 + pb.indent(), l.topPad, l.ascent, l.height, l.runs));
+                for (int lineIndex = 0; lineIndex < wrapped.lines.size(); lineIndex++) {
+                    Line l = wrapped.lines.get(lineIndex);
+                    int lineY = lineTop + l.y;
+                    VisualLine visual = new VisualLine(lineY, 3 + pb.indent(), l.topPad,
+                            l.ascent, l.height, l.runs);
+                    lines.add(visual);
+                    StringBuilder lineText = new StringBuilder();
+                    for (PlacedRun pr : l.runs) {
+                        lineText.append(pr.run.text());
+                    }
+                    selectableRows.add(SelectableRow.paragraph(lineY, visual.x, l.ascent, l.height,
+                            lineText.toString(), l.runs, lineIndex == 0 && newBlockStart,
+                            lineIndex > 0 && wrapped.lines.get(lineIndex - 1).forcedBreak,
+                            lineIndex > 0 && wrapped.lines.get(lineIndex - 1).softSpace));
                 }
                 y += wrapped.height;
                 if (pb.barX() >= 0) {
@@ -566,10 +784,29 @@ public class MarkdownView extends JComponent {
                 int boxX = 3 + cb.indent();
                 int boxW = Math.max(80, contentWidth - cb.indent() - 4);
                 int textWidth = boxW - 22;
-                List<String> codeLines = wrapCode(cb.text(), monoFm, Math.max(20, textWidth));
+                List<CodeVisualLine> codeLines = wrapCode(cb.text(), monoFm, Math.max(20, textWidth));
                 int lineH = monoFm.getHeight() + 2;
-                int boxH = Math.max(lineH + 14, 8 + codeLines.size() * lineH + 6);
-                codeBoxes.add(new VisualCodeBox(boxX, y, boxW, boxH, codeLines));
+                int boxH = Math.max(lineH + 24, 28 + codeLines.size() * lineH + 6);
+                List<String> displayLines = codeLines.stream().map(CodeVisualLine::text).toList();
+                codeBoxes.add(new VisualCodeBox(boxX, y, boxW, boxH, displayLines));
+                for (int i = 0; i < codeLines.size(); i++) {
+                    CodeVisualLine codeLine = codeLines.get(i);
+                    int baseline = y + 25 + i * lineH;
+                    selectableRows.add(SelectableRow.code(baseline - monoFm.getAscent(), boxX + 11,
+                            monoFm.getAscent(), lineH, codeLine.text(), monoFm,
+                            any && i == 0, codeLine.sourceLineStart()));
+                }
+                JButton copyCode = smallCopyButton("复制代码");
+                copyCode.setBounds(boxX + boxW - 82, y + 4, 70, 20);
+                copyCode.addActionListener(e -> {
+                    copyText(normalizeCodeForCopy(cb.text()));
+                    copyCode.setText("已复制");
+                    Timer reset = new Timer(1200, event -> copyCode.setText("复制代码"));
+                    reset.setRepeats(false);
+                    reset.start();
+                });
+                add(copyCode);
+                codeCopyButtons.add(copyCode);
                 if (cb.barX() >= 0) {
                     bars.add(new VisualBar(3 + cb.barX(), blockStart, y + boxH));
                 }
@@ -587,43 +824,76 @@ public class MarkdownView extends JComponent {
                 any = true;
             }
         }
+        int textPosition = 0;
+        for (SelectableRow row : selectableRows) {
+            if (row != selectableRows.get(0)) {
+                textPosition += separatorFor(row).length();
+            }
+            row.globalStart = textPosition;
+            textPosition += row.length();
+        }
         contentHeight = Math.max(8, y + 2);
     }
 
-    private List<String> wrapCode(String text, FontMetrics fm, int maxWidth) {
-        List<String> result = new ArrayList<>();
+    static String normalizeCodeForCopy(String text) {
         String normalized = text == null ? "" : text.replace("\r\n", "\n").replace('\r', '\n');
-        if (normalized.endsWith("\n")) {
+        while (normalized.endsWith("\n")) {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
+        return normalized;
+    }
+
+    private static JButton smallCopyButton(String text) {
+        JButton button = new JButton(text);
+        button.setFont(Theme.ui(10.5f));
+        button.setForeground(Theme.TEXT_MUTED);
+        button.setFocusable(false);
+        button.setBorder(BorderFactory.createEmptyBorder(1, 6, 1, 6));
+        button.setContentAreaFilled(false);
+        button.setOpaque(false);
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setToolTipText("复制原始代码，不包含按钮或行号");
+        return button;
+    }
+
+    private static List<CodeVisualLine> wrapCode(String text, FontMetrics fm, int maxWidth) {
+        List<CodeVisualLine> result = new ArrayList<>();
+        String normalized = text == null ? "" : text.replace("\r\n", "\n").replace('\r', '\n')
+                .replace("\t", "    ");
         if (normalized.isEmpty()) {
-            result.add("");
+            result.add(new CodeVisualLine("", true));
             return result;
         }
         for (String raw : normalized.split("\n", -1)) {
-            String line = raw.replace("\t", "    ");
+            String line = raw;
             if (line.isEmpty()) {
-                result.add("");
+                result.add(new CodeVisualLine("", true));
                 continue;
             }
             if (fm.stringWidth(line) <= maxWidth) {
-                result.add(line);
+                result.add(new CodeVisualLine(line, true));
                 continue;
             }
             StringBuilder current = new StringBuilder();
+            boolean sourceStart = true;
             for (int i = 0; i < line.length(); i++) {
                 char c = line.charAt(i);
                 if (current.length() > 0 && fm.stringWidth(current.toString() + c) > maxWidth) {
-                    result.add(current.toString());
+                    result.add(new CodeVisualLine(current.toString(), sourceStart));
+                    sourceStart = false;
+
                     current.setLength(0);
                 }
                 current.append(c);
             }
             if (current.length() > 0) {
-                result.add(current.toString());
+                result.add(new CodeVisualLine(current.toString(), sourceStart));
             }
         }
         return result;
+    }
+
+    private record CodeVisualLine(String text, boolean sourceLineStart) {
     }
 
     private static final class Line {
@@ -632,13 +902,16 @@ public class MarkdownView extends JComponent {
         final int ascent;
         final int height;
         final List<PlacedRun> runs;
+        boolean forcedBreak;
+        boolean softSpace;
 
-        Line(int y, int topPad, int ascent, int height, List<PlacedRun> runs) {
+        Line(int y, int topPad, int ascent, int height, List<PlacedRun> runs, boolean forcedBreak) {
             this.y = y;
             this.topPad = topPad;
             this.ascent = ascent;
             this.height = height;
             this.runs = runs;
+            this.forcedBreak = forcedBreak;
         }
     }
 
@@ -653,6 +926,7 @@ public class MarkdownView extends JComponent {
         int ascent;
         int descent;
         int height;
+        boolean forcedBreak;
 
         boolean isEmpty() {
             return runs.isEmpty();
@@ -660,7 +934,7 @@ public class MarkdownView extends JComponent {
 
         void add(String text, RunStyle style, FontMetrics fm) {
             int w = fm.stringWidth(text);
-            runs.add(new PlacedRun(new Run(text, style), width, w, fm.getAscent(), fm.getHeight()));
+            runs.add(new PlacedRun(new Run(text, style), width, w, fm.getAscent(), fm.getHeight(), fm));
             width += w;
             ascent = Math.max(ascent, fm.getAscent());
             descent = Math.max(descent, fm.getDescent());
@@ -681,6 +955,7 @@ public class MarkdownView extends JComponent {
         for (Atom atom : atoms) {
             if (atom.forcedBreak) {
                 y = flushLine(wrapped, lb, y, bodyFm);
+                wrapped.lines.get(wrapped.lines.size() - 1).forcedBreak = true;
                 lb = new LineBuilder();
                 y += bodyFm.getHeight() + 2;
                 continue;
@@ -693,6 +968,9 @@ public class MarkdownView extends JComponent {
                 }
                 if (lb.width + w > maxWidth + 1) {
                     y = flushLine(wrapped, lb, y, bodyFm);
+                    if (!wrapped.lines.isEmpty()) {
+                        wrapped.lines.get(wrapped.lines.size() - 1).softSpace = true;
+                    }
                     lb = new LineBuilder();
                     continue;
                 }
@@ -700,7 +978,11 @@ public class MarkdownView extends JComponent {
                 continue;
             }
             if (!lb.isEmpty() && lb.width + w > maxWidth) {
+                boolean softWrap = lb.runs.get(lb.runs.size() - 1).run.text.isBlank();
                 y = flushLine(wrapped, lb, y, bodyFm);
+                if (softWrap) {
+                    wrapped.lines.get(wrapped.lines.size() - 1).softSpace = true;
+                }
                 lb = new LineBuilder();
             }
             if (w > maxWidth) {
@@ -790,8 +1072,120 @@ public class MarkdownView extends JComponent {
             end--;
         }
         List<PlacedRun> trimmed = new ArrayList<>(lb.runs.subList(0, end));
-        wrapped.lines.add(new Line(y, topPad, ascent, lineHeight, trimmed));
+        wrapped.lines.add(new Line(y, topPad, ascent, lineHeight, trimmed, lb.forcedBreak));
         return y + lineHeight;
+    }
+
+    // ---- Text selection --------------------------------------------------------------------
+
+    private static final class SelectableRow {
+        final int y;
+        final int x;
+        final int ascent;
+        final int height;
+        final String text;
+        final List<PlacedRun> runs;
+        final FontMetrics codeMetrics;
+        final boolean blockStart;
+        final boolean forcedBreak;
+        final boolean softSpace;
+        final boolean code;
+        final boolean sourceLineStart;
+        int globalStart;
+
+        private SelectableRow(int y, int x, int ascent, int height, String text,
+                              List<PlacedRun> runs, FontMetrics codeMetrics,
+                              boolean blockStart, boolean forcedBreak, boolean softSpace, boolean code,
+                              boolean sourceLineStart) {
+            this.y = y;
+            this.x = x;
+            this.ascent = ascent;
+            this.height = height;
+            this.text = text;
+            this.runs = runs;
+            this.codeMetrics = codeMetrics;
+            this.blockStart = blockStart;
+            this.forcedBreak = forcedBreak;
+            this.softSpace = softSpace;
+            this.code = code;
+            this.sourceLineStart = sourceLineStart;
+        }
+
+        static SelectableRow paragraph(int y, int x, int ascent, int height, String text,
+                                       List<PlacedRun> runs, boolean blockStart,
+                                       boolean forcedBreak, boolean softSpace) {
+            return new SelectableRow(y, x, ascent, height, text, runs, null,
+                    blockStart, forcedBreak, softSpace, false, true);
+        }
+
+        static SelectableRow code(int y, int x, int ascent, int lineHeight, String text,
+                                  FontMetrics fm, boolean blockStart, boolean sourceLineStart) {
+            return new SelectableRow(y, x, ascent, lineHeight, text, List.of(), fm,
+                    blockStart, false, false, true, sourceLineStart);
+        }
+
+        int length() {
+            return text.length();
+        }
+
+        int indexAt(int mouseX) {
+            if (mouseX <= x) {
+                return 0;
+            }
+            if (code) {
+                if (codeMetrics == null || text.isEmpty()) {
+                    return text.length();
+                }
+                int charWidth = Math.max(1, codeMetrics.stringWidth("M"));
+                return Math.min(text.length(), (mouseX - x + charWidth / 2) / charWidth);
+            }
+            int offset = 0;
+            for (PlacedRun run : runs) {
+                int localX = mouseX - x - run.x;
+                if (localX <= run.width) {
+                    return offset + charIndex(run.run.text, run.metrics, localX);
+                }
+                offset += run.run.text.length();
+            }
+            return text.length();
+        }
+
+        int xForIndex(int index) {
+            if (code) {
+                return x + (codeMetrics == null ? 0
+                        : codeMetrics.stringWidth(text.substring(0, Math.min(index, text.length()))));
+            }
+            int offset = 0;
+            for (PlacedRun run : runs) {
+                int end = offset + run.run.text.length();
+                if (index <= end || run == runs.get(runs.size() - 1)) {
+                    int local = Math.max(0, Math.min(run.run.text.length(), index - offset));
+                    return x + run.x + run.metrics.stringWidth(run.run.text.substring(0, local));
+                }
+                offset = end;
+            }
+            return x;
+        }
+
+        private static int charIndex(String value, FontMetrics fm, int localX) {
+            if (fm == null) {
+                return value.length();
+            }
+            int best = 0;
+            for (int i = 1; i <= value.length(); i++) {
+                if (Character.isLowSurrogate(value.charAt(i - 1))) {
+                    continue;
+                }
+                int width = fm.stringWidth(value.substring(0, i));
+                if (width <= localX) {
+                    best = i;
+                }
+                if (width >= localX) {
+                    break;
+                }
+            }
+            return best;
+        }
     }
 
     // ---- Visual records --------------------------------------------------------------------
@@ -814,7 +1208,7 @@ public class MarkdownView extends JComponent {
         }
     }
 
-    private record PlacedRun(Run run, int x, int width, int ascent, int height) {
+    private record PlacedRun(Run run, int x, int width, int ascent, int height, FontMetrics metrics) {
     }
 
     private record VisualCodeBox(int x, int y, int width, int height, List<String> lines) {

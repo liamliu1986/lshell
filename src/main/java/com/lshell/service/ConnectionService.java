@@ -411,6 +411,7 @@ public class ConnectionService {
         if (req.description() != null && req.description().trim().length() > 300) {
             throw ApiException.badRequest("CONNECTION_DESC_TOO_LONG", "备注过长。");
         }
+        normalizeAiRules(req.aiRules());
         if (req.privateKeyPath() != null && req.privateKeyPath().trim().length() > 1024) {
             throw ApiException.badRequest("CONNECTION_KEY_PATH_TOO_LONG", "私钥文件路径过长。");
         }
@@ -433,6 +434,10 @@ public class ConnectionService {
         String keyPath = req.privateKeyPath() == null || req.privateKeyPath().isBlank() ? null : req.privateKeyPath().trim();
         profile.setPrivateKeyPath(keyPath);
         profile.setDescription(req.description() == null || req.description().isBlank() ? null : req.description().trim());
+        // Older clients omit this field. Preserve existing rules on update; clear only on explicit blank text.
+        if (req.aiRules() != null || creating) {
+            profile.setAiRules(normalizeAiRules(req.aiRules()));
+        }
 
         // Secret semantics: null preserves an existing value, empty string clears it.
         if (req.password() != null) {
@@ -477,13 +482,25 @@ public class ConnectionService {
         return new ConnectionDto(
                 p.getId(), p.getName(), p.getHost(), p.getPort(), p.getUsername(), p.getAuthType(),
                 p.getPassword() != null, p.getPrivateKeyPath(), p.getPassphrase() != null,
-                p.getHostKeyPolicy(), p.getGroup(), p.getDescription(),
+                p.getHostKeyPolicy(), p.getGroup(), p.getDescription(), p.getAiRules(),
                 p.getCreatedAt(), p.getUpdatedAt(), p.getLastConnectedAt()
         );
     }
 
     private static String dedupeKey(String name, String host, int port, String username) {
         return (name + "|" + host + "|" + port + "|" + username).toLowerCase(Locale.ROOT);
+    }
+
+    static String normalizeAiRules(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.strip();
+        if (value.length() > 4000) {
+            throw ApiException.badRequest("CONNECTION_AI_RULES_TOO_LONG",
+                    "连接级 AI 补充规则不能超过 4000 个字符。");
+        }
+        return value;
     }
 
     private static String limit(String value, int max) {

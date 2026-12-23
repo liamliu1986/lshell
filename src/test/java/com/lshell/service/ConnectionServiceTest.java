@@ -119,6 +119,27 @@ class ConnectionServiceTest {
     }
 
     @Test
+    void persistsAiRulesAndPreservesThemForLegacyUpdates(@TempDir Path dir) {
+        ConnectionService service = service(dir);
+        ConnectionDto created = service.create(new ConnectionRequest("prod", "10.0.0.8", 22, "root",
+                AuthType.PASSWORD, "pw", null, null, null, "生产", "备注", "  修改前必须备份。  "));
+        assertEquals("修改前必须备份。", created.aiRules());
+        assertEquals("修改前必须备份。", service.get(created.id()).aiRules());
+
+        ConnectionDto legacyUpdate = service.update(created.id(), request("prod", null));
+        assertEquals("修改前必须备份。", legacyUpdate.aiRules());
+
+        ConnectionDto cleared = service.update(created.id(), new ConnectionRequest("prod", "10.0.0.8", 22,
+                "root", AuthType.PASSWORD, null, null, null, null, "生产", "备注", "   "));
+        assertNull(cleared.aiRules());
+
+        ApiException tooLong = assertThrows(ApiException.class,
+                () -> service.update(created.id(), new ConnectionRequest("prod", "10.0.0.8", 22,
+                        "root", AuthType.PASSWORD, null, null, null, null, null, null, "规".repeat(4001))));
+        assertEquals("CONNECTION_AI_RULES_TOO_LONG", tooLong.getCode());
+    }
+
+    @Test
     void deletesAndRejectsUnknownIds(@TempDir Path dir) {
         ConnectionService service = service(dir);
         ConnectionDto created = service.create(request("temp", "pw"));

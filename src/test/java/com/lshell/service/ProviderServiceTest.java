@@ -151,6 +151,28 @@ class ProviderServiceTest {
     }
 
     @Test
+    void persistsGlobalPromptAndKeepsItForLegacyRoutingRequests(@TempDir Path dir) {
+        ProviderService service = service(dir);
+        ProviderDto provider = service.create(openAi("p", "https://x.test/v1", null, List.of("m1"), "m1"));
+        RouteDto chat = new RouteDto(provider.id(), "m1");
+
+        RoutingDto saved = service.updateRouting(new RoutingRequest(chat, null, "  始终先备份。  "));
+        assertEquals("始终先备份。", saved.globalPrompt());
+        assertEquals("始终先备份。", service.globalPrompt());
+
+        RoutingDto legacy = service.updateRouting(new RoutingRequest(chat, null));
+        assertEquals("始终先备份。", legacy.globalPrompt());
+
+        RoutingDto cleared = service.updateRouting(new RoutingRequest(chat, null, "  "));
+        assertEquals("", cleared.globalPrompt());
+        assertEquals("", service.globalPrompt());
+
+        ApiException tooLong = assertThrows(ApiException.class,
+                () -> service.updateRouting(new RoutingRequest(chat, null, "规".repeat(8001))));
+        assertEquals("AI_PROMPT_TOO_LONG", tooLong.getCode());
+    }
+
+    @Test
     void testAndDiscoverModelsUseProviderHttpEndpoint(@TempDir Path dir) throws Exception {
         AtomicReference<String> authHeader = new AtomicReference<>();
         AtomicReference<String> path = new AtomicReference<>();

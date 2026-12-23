@@ -27,6 +27,8 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -55,6 +57,8 @@ public final class ConnectionDialog {
     private static final String[] AUTH_LABELS = {"密码认证", "私钥认证 (Public Key)"};
     private static final HostKeyPolicy[] POLICIES = {HostKeyPolicy.ACCEPT_NEW, HostKeyPolicy.STRICT};
     private static final String[] POLICY_LABELS = {"首次连接自动信任 (ACCEPT_NEW)", "严格校验 known_hosts (STRICT)"};
+    private static final String PRODUCTION_RULES = "生产环境：优先只读检查；任何修改、重启、删除或发布操作前说明影响和回滚方案，并先备份关键配置与数据；未经明确批准不得执行。";
+    private static final String TEST_RULES = "测试环境：可提出更直接的验证步骤；修改前说明影响，仍须逐项等待用户批准；结束后报告验证结果。";
 
     private ConnectionDialog() {
     }
@@ -129,6 +133,49 @@ public final class ConnectionDialog {
         descArea.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "可选：备注这台服务器的用途");
         Widgets.roundedTextArea(descArea);
 
+        JTextArea aiRulesArea = new JTextArea(4, 20);
+        aiRulesArea.setFont(Theme.ui(12.5f));
+        aiRulesArea.setForeground(Theme.TEXT);
+        aiRulesArea.setCaretColor(Theme.TEXT);
+        aiRulesArea.setLineWrap(true);
+        aiRulesArea.setWrapStyleWord(true);
+        aiRulesArea.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
+                "可选：例如“所有变更必须先备份”“禁止重启服务”");
+        Widgets.roundedTextArea(aiRulesArea);
+        JScrollPane aiRulesScroll = new JScrollPane(aiRulesArea);
+        aiRulesScroll.setBorder(BorderFactory.createEmptyBorder());
+        aiRulesScroll.setOpaque(false);
+        aiRulesScroll.getViewport().setOpaque(false);
+        aiRulesScroll.setPreferredSize(new Dimension(500, 76));
+        aiRulesScroll.getVerticalScrollBar().setUnitIncrement(14);
+        Widgets.styleScrollBar(aiRulesScroll.getVerticalScrollBar());
+        JLabel aiRulesCount = Widgets.label("0 / 4000", 10.5f, Theme.TEXT_FAINT);
+        aiRulesCount.setHorizontalAlignment(SwingConstants.RIGHT);
+        JButton productionTemplate = Widgets.secondaryButton("追加生产规范", null);
+        JButton testTemplate = Widgets.secondaryButton("追加测试规范", null);
+        for (JButton b : new JButton[]{productionTemplate, testTemplate}) {
+            b.setFont(Theme.ui(11));
+            b.setFocusable(false);
+            b.setToolTipText("将模板追加到现有规则，不覆盖已经填写的内容");
+        }
+        productionTemplate.addActionListener(e -> appendTemplate(aiRulesArea, PRODUCTION_RULES));
+        testTemplate.addActionListener(e -> appendTemplate(aiRulesArea, TEST_RULES));
+        JPanel aiTemplateRow = Widgets.transparent(new BorderLayout(8, 4));
+        JPanel templateButtons = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        templateButtons.add(productionTemplate);
+        templateButtons.add(testTemplate);
+        aiTemplateRow.add(templateButtons, BorderLayout.WEST);
+        aiTemplateRow.add(aiRulesCount, BorderLayout.EAST);
+        JPanel aiRulesField = Widgets.transparent(new BorderLayout(0, 5));
+        aiRulesField.add(aiRulesScroll, BorderLayout.CENTER);
+        aiRulesField.add(aiTemplateRow, BorderLayout.SOUTH);
+        JPanel aiRulesGroup = fieldGroup("AI 连接级补充规则（可选）", aiRulesField);
+        JTextArea aiWarning = Widgets.wrapped(
+                "仅约束回答与操作偏好，不能跳过本地风险检查、命令确认或人工审批。",
+                Theme.ui(11f), Theme.TEXT_MUTED, 60, 2);
+        aiWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+        aiWarning.setFocusable(false);
+
         JCheckBox clearPassword = styledCheck("清除已保存的密码");
         JCheckBox clearPassphrase = styledCheck("清除已保存的私钥口令");
         clearPassword.setVisible(false);
@@ -154,6 +201,7 @@ public final class ConnectionDialog {
                     || existing.group().isBlank() ? com.lshell.service.ConnectionService.ROOT_GROUP : existing.group());
             policyCombo.setSelectedIndex(existing.hostKeyPolicy() == HostKeyPolicy.STRICT ? 1 : 0);
             descArea.setText(existing.description() == null ? "" : existing.description());
+            aiRulesArea.setText(existing.aiRules() == null ? "" : existing.aiRules());
             if (existing.hasPassword()) {
                 passwordState.setText("已保存加密密码，留空保持不变");
             }
@@ -163,6 +211,13 @@ public final class ConnectionDialog {
             userField.setText(System.getProperty("user.name", ""));
             passwordState.setText("密码将以 AES-256-GCM 加密保存在本机");
         }
+        Runnable updateRulesCount = () -> aiRulesCount.setText(aiRulesArea.getText().strip().length() + " / 4000");
+        aiRulesArea.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { updateRulesCount.run(); }
+            @Override public void removeUpdate(DocumentEvent e) { updateRulesCount.run(); }
+            @Override public void changedUpdate(DocumentEvent e) { updateRulesCount.run(); }
+        });
+        updateRulesCount.run();
         if (!editing || !existing.hasPassphrase()) {
             passphraseField.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "私钥口令（可选）");
         }
@@ -222,6 +277,10 @@ public final class ConnectionDialog {
         form.add(fieldGroup("主机密钥校验策略", policyCombo));
         form.add(Box.createVerticalStrut(10));
         form.add(fieldGroup("备注（可选）", descArea));
+        form.add(Box.createVerticalStrut(10));
+        form.add(aiRulesGroup);
+        form.add(Box.createVerticalStrut(5));
+        form.add(aiWarning);
 
         JPanel formWrap = new JPanel(new BorderLayout());
         formWrap.setOpaque(false);
@@ -308,6 +367,11 @@ public final class ConnectionDialog {
                 passphraseValue = null;
             }
             String keyPath = keyPathField.getText() == null ? "" : keyPathField.getText().trim();
+            String aiRules = aiRulesArea.getText();
+            if (aiRules.strip().length() > 4000) {
+                showError(errorLabel, "AI 连接级补充规则不能超过 4000 个字符。", aiRulesArea);
+                return;
+            }
             ConnectionRequest request = new ConnectionRequest(
                     nameField.getText(),
                     hostField.getText(),
@@ -319,7 +383,8 @@ public final class ConnectionDialog {
                     keyAuth ? passphraseValue : null,
                     policy,
                     comboText(groupCombo),
-                    descArea.getText()
+                    descArea.getText(),
+                    aiRules
             );
             busy[0] = true;
             save.setEnabled(false);
@@ -361,6 +426,16 @@ public final class ConnectionDialog {
         SwingUtilities.invokeLater(nameField::requestFocusInWindow);
         dialog.setVisible(true);
         return result[0];
+    }
+
+    private static void appendTemplate(JTextArea area, String template) {
+        String existing = area.getText().strip();
+        if (existing.contains(template)) {
+            return;
+        }
+        area.setText(existing.isEmpty() ? template : existing + "\n" + template);
+        area.setCaretPosition(area.getText().length());
+        area.requestFocusInWindow();
     }
 
     private static JPanel rowCompact(JComponent left, JComponent right) {

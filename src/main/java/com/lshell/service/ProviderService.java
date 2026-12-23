@@ -114,7 +114,8 @@ public class ProviderService {
                 new RouteDto(nullToEmpty(state.getRouting().getChat().getProviderId()),
                         nullToEmpty(state.getRouting().getChat().getModel())),
                 new RouteDto(nullToEmpty(state.getRouting().getCompletion().getProviderId()),
-                        nullToEmpty(state.getRouting().getCompletion().getModel()))
+                        nullToEmpty(state.getRouting().getCompletion().getModel())),
+                nullToEmpty(state.getRouting().getGlobalPrompt())
         ));
     }
 
@@ -124,6 +125,7 @@ public class ProviderService {
                 || request.chat().model() == null || request.chat().model().isBlank()) {
             throw ApiException.badRequest("AI_ROUTE_INVALID", "请为对话模型选择供应商和模型。");
         }
+        String globalPrompt = normalizeGlobalPrompt(request.globalPrompt());
         return store.update(state -> {
             ProviderConfig chatProvider = find(state, request.chat().providerId().trim());
             state.getRouting().setChat(toRoute(request.chat(), chatProvider));
@@ -136,12 +138,32 @@ public class ProviderService {
                 // Empty completion route means "follow the chat model".
                 state.getRouting().setCompletion(new AiRouting.Route());
             }
+            // Null means an older client did not include prompt settings; preserve the saved value.
+            if (request.globalPrompt() != null) {
+                state.getRouting().setGlobalPrompt(globalPrompt);
+            }
             return new RoutingDto(
                     new RouteDto(state.getRouting().getChat().getProviderId(), state.getRouting().getChat().getModel()),
                     new RouteDto(nullToEmpty(state.getRouting().getCompletion().getProviderId()),
-                            nullToEmpty(state.getRouting().getCompletion().getModel()))
+                            nullToEmpty(state.getRouting().getCompletion().getModel())),
+                    nullToEmpty(state.getRouting().getGlobalPrompt())
             );
         });
+    }
+
+    public String globalPrompt() {
+        return store.read(state -> nullToEmpty(state.getRouting().getGlobalPrompt()));
+    }
+
+    static String normalizeGlobalPrompt(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String value = raw.strip();
+        if (value.length() > 8000) {
+            throw ApiException.badRequest("AI_PROMPT_TOO_LONG", "全局补充提示词不能超过 8000 个字符。");
+        }
+        return value;
     }
 
     public ProviderRuntime runtimeFor(String providerId) {

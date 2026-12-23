@@ -13,6 +13,7 @@ import com.lshell.dto.ProviderDtos.RouteDto;
 import com.lshell.dto.ProviderDtos.RoutingRequest;
 import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.model.AiProtocol;
+import com.lshell.model.AuthType;
 import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
 import com.lshell.service.ProviderService;
@@ -37,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AiServiceTest {
 
-    private record Wiring(AiService ai, ProviderService providers) {
+    private record Wiring(AiService ai, ProviderService providers, ConnectionService connections) {
     }
 
     private static Wiring wiring(Path dir) {
@@ -53,7 +54,7 @@ class AiServiceTest {
         TerminalSessionManager sessions = new TerminalSessionManager(connections,
                 new SshClientService(props), props);
         AiService ai = new AiService(store, providers, clients, sessions);
-        return new Wiring(ai, providers);
+        return new Wiring(ai, providers, connections);
     }
 
     private static CompleteRequest completion(String input) {
@@ -147,6 +148,17 @@ class AiServiceTest {
                 "user", "旧消息", null, null, null, null);
         assertEquals(List.of(legacy), AiService.historyForSession(List.of(legacy), "s-a"));
         assertEquals(List.of(a), AiService.historyForSession(List.of(a, legacy), "s-a"));
+    }
+
+    @Test
+    void missingOrBlankConnectionRulesDoNotBreakChat(@TempDir Path dir) {
+        Wiring w = wiring(dir);
+        assertNull(w.ai().connectionRules("missing-connection"));
+
+        var created = w.connections().create(new com.lshell.dto.ConnectionDtos.ConnectionRequest(
+                "B", "127.0.0.1", 22, "root", AuthType.PASSWORD, "pw", null, null,
+                com.lshell.model.HostKeyPolicy.ACCEPT_NEW, null, null, "   "));
+        assertNull(w.ai().connectionRules(created.id()));
     }
 
     @Test

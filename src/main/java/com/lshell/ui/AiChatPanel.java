@@ -1,7 +1,9 @@
 package com.lshell.ui;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.lshell.ai.ChatTranscript;
 import com.lshell.common.ApiException;
+import com.lshell.common.FileIo;
 import com.lshell.dto.AiDtos.ChatContext;
 import com.lshell.dto.AiDtos.ChatRequest;
 import com.lshell.dto.AiDtos.ChatResponse;
@@ -21,6 +23,7 @@ import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
@@ -33,6 +36,7 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -45,7 +49,12 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -80,6 +89,7 @@ public class AiChatPanel extends JPanel {
     private final JComponent emptyPanel;
 
     private final List<ChatTurnDto> history = new ArrayList<>();
+    private final List<String> systemNotices = new ArrayList<>();
     private final List<PendingTool> batch = new ArrayList<>();
 
     /** Non-null after an explicit @/menu choice; null means follow the active terminal tab. */
@@ -132,11 +142,23 @@ public class AiChatPanel extends JPanel {
         newChat.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
         newChat.addActionListener(e -> newChat());
+        JButton exportChat = Widgets.iconButton(Icons.of("download", 16, Theme.TEXT_MUTED), "复制或导出整个对话");
+        exportChat.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
+        JPopupMenu exportMenu = new JPopupMenu();
+        JMenuItem copyConversation = new JMenuItem("复制整个对话（Markdown）");
+        copyConversation.addActionListener(e -> copyConversation());
+        exportMenu.add(copyConversation);
+        JMenuItem exportConversation = new JMenuItem("导出为 Markdown 文件…");
+        exportConversation.addActionListener(e -> exportConversation());
+        exportMenu.add(exportConversation);
+        exportChat.addActionListener(e -> exportMenu.show(exportChat, 0, exportChat.getHeight() + 3));
         JButton settings = Widgets.iconButton(Icons.of("settings", 16, Theme.TEXT_MUTED), "模型与路由设置");
         settings.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
         settings.addActionListener(e -> this.onOpenSettings.run());
         headerActions.add(newChat);
+        headerActions.add(exportChat);
         headerActions.add(settings);
         header.add(headerActions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
@@ -192,13 +214,7 @@ public class AiChatPanel extends JPanel {
                 }
             }
         });
-        input.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "lshell.chat-send");
-        input.getActionMap().put("lshell.chat-send", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                submitInput();
-            }
-        });
+        installSendBinding(input, this::submitInput);
         inputCard.add(input, BorderLayout.CENTER);
 
         JPanel inputBottom = Widgets.transparent(new BorderLayout());
@@ -332,6 +348,7 @@ public class AiChatPanel extends JPanel {
         executingTool = false;
         batch.clear();
         history.clear();
+        systemNotices.clear();
         knownTargets.clear();
         pinnedSessionId = null;
         hideMentionPopup();
@@ -569,6 +586,9 @@ public class AiChatPanel extends JPanel {
     }
 
     private boolean handleMentionKey(KeyEvent e) {
+        if (isShiftEnter(e)) {
+            return false;
+        }
         if (mentionModel.isEmpty()) {
             return false;
         }
@@ -829,10 +849,12 @@ public class AiChatPanel extends JPanel {
             String msg = "发起该命令的 SSH 会话已断开，命令未执行。";
             pending.done = true;
             pending.resultContent = "执行失败：" + msg;
+            pending.rawOutput = msg;
             pending.resultError = true;
-            pending.card.setResult(false, "执行失败", msg, true, "会话已断开");
+            pending.card.setResult(false, "执行失败", msg, true, "会话已断开", msg);
             checkBatchComplete();
             return;
+
         }
         executingTool = true;
         workspace.recordCommand(sessionId, pending.call.command());
@@ -866,15 +888,18 @@ public class AiChatPanel extends JPanel {
                     }
                     pending.resultContent = historyText(result);
                     pending.resultError = failed;
-                    String output = result.output() == null || result.output().isBlank() ? "（无输出）" : result.output();
+                    String output = result.output() == null ? "" : result.output();
+                    pending.rawOutput = pending.resultContent;
+                    String displayOutput = output.isBlank() ? "（无输出）" : output;
                     String note = result.timedOut() ? "命令执行超时，已终止。"
-                            : (result.truncated() ? "输出过长，已截断（AI 收到的内容与界面一致）。" : null);
-                    pending.card.setResult(!failed, badge, output, failed, note);
+                            : (result.truncated() ? "输出过长，接收结果已截断；复制和导出仅包含实际收到的内容。" : null);
+                    pending.card.setResult(!failed, badge, displayOutput, failed, note, pending.rawOutput);
                 } catch (Exception ex) {
                     String msg = friendlyError(ex);
                     pending.resultContent = "执行失败：" + msg;
+                    pending.rawOutput = msg;
                     pending.resultError = true;
-                    pending.card.setResult(false, "执行失败", msg, true, null);
+                    pending.card.setResult(false, "执行失败", msg, true, null, msg);
                 }
                 updateInputState();
                 checkBatchComplete();
@@ -889,8 +914,9 @@ public class AiChatPanel extends JPanel {
         }
         pending.done = true;
         pending.resultContent = "用户拒绝了该命令，命令没有执行。";
+        pending.rawOutput = pending.resultContent;
         pending.resultError = true;
-        pending.card.setRejected();
+        pending.card.setRejected(pending.resultContent);
         checkBatchComplete();
     }
 
@@ -932,6 +958,126 @@ public class AiChatPanel extends JPanel {
         return sb.toString();
     }
 
+    static boolean isShiftEnter(KeyEvent event) {
+        return event != null && event.getKeyCode() == KeyEvent.VK_ENTER
+                && (event.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0;
+    }
+
+    static void installSendBinding(JTextArea input, Runnable send) {
+        input.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "lshell.chat-send");
+        // Shift+Enter must remain a normal newline; the base text area handles it.
+        input.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK),
+                "insert-break");
+        input.getActionMap().put("lshell.chat-send", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                send.run();
+            }
+        });
+    }
+
+    // ---- Copy & export ---------------------------------------------------------------------
+
+    private void copyConversation() {
+        if (history.isEmpty() && systemNotices.isEmpty()) {
+            toasts.info("当前对话还没有可复制的内容");
+            return;
+        }
+        List<ChatTurnDto> historySnapshot = List.copyOf(history);
+        List<String> noticesSnapshot = List.copyOf(systemNotices);
+        SwingWorker<String, Void> worker = new SwingWorker<>() {
+            @Override
+            protected String doInBackground() {
+                return ChatTranscript.toMarkdown(historySnapshot, noticesSnapshot);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    copyRaw(get(), "整个对话");
+                } catch (Exception ex) {
+                    toasts.error("复制对话失败：" + friendlyError(ex));
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void exportConversation() {
+        if (history.isEmpty() && systemNotices.isEmpty()) {
+            toasts.info("当前对话还没有可导出的内容");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("导出 AI 对话");
+        chooser.setFileFilter(new FileNameExtensionFilter("Markdown 文件 (*.md)", "md"));
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        chooser.setSelectedFile(new File(System.getProperty("user.home"), "lshell-ai-chat-" + stamp + ".md"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File selected = chooser.getSelectedFile();
+        if (!selected.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".md")) {
+            selected = new File(selected.getParentFile(), selected.getName() + ".md");
+        }
+        if (selected.exists()) {
+            int overwrite = javax.swing.JOptionPane.showConfirmDialog(this,
+                    "文件已存在，是否覆盖？\n" + selected.getName(), "确认覆盖",
+                    javax.swing.JOptionPane.YES_NO_OPTION, javax.swing.JOptionPane.WARNING_MESSAGE);
+            if (overwrite != javax.swing.JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        File target = selected;
+        List<ChatTurnDto> historySnapshot = List.copyOf(history);
+        List<String> noticesSnapshot = List.copyOf(systemNotices);
+        SwingWorker<Void, Void> worker = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                String markdown = ChatTranscript.toMarkdown(historySnapshot, noticesSnapshot);
+                FileIo.writeString(target.toPath(), markdown, StandardCharsets.UTF_8);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    toasts.success("对话已导出到 " + target.getName());
+                } catch (Exception ex) {
+                    toasts.error("导出失败：" + friendlyError(ex));
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void copyRaw(String text, String label) {
+        String value = text == null ? "" : text;
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new java.awt.datatransfer.StringSelection(value), null);
+            String size = value.length() > 100_000 ? "（" + value.length() + " 个字符）" : "";
+            toasts.success("已复制" + label + size);
+        } catch (IllegalStateException ex) {
+            toasts.error("复制失败：系统剪贴板正被其他程序占用，请稍后重试");
+        }
+    }
+
+    private JButton copyButton(String text, String content, String label) {
+        JButton button = new JButton(text);
+        button.setFont(Theme.ui(11));
+        button.setForeground(Theme.TEXT_MUTED);
+        button.setFocusable(false);
+        button.setBorder(BorderFactory.createEmptyBorder(1, 5, 1, 5));
+        button.setContentAreaFilled(false);
+        button.setOpaque(false);
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setToolTipText("复制" + label + "原文，不包含界面按钮文字");
+        button.addActionListener(e -> copyRaw(content, label));
+        return button;
+    }
+
     // ---- Rendering helpers -----------------------------------------------------------------
 
     private void hideEmptyPanel() {
@@ -944,6 +1090,7 @@ public class AiChatPanel extends JPanel {
         JPanel column = Widgets.transparent(new BorderLayout(0, 4));
         JPanel meta = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         meta.add(Widgets.badge("目标：" + target.fullLabel(), Theme.ACCENT_BRIGHT, Theme.alpha(Theme.ACCENT, 24)));
+        meta.add(copyButton("复制消息", text, "消息"));
         column.add(meta, BorderLayout.NORTH);
         CardPanel bubble = Widgets.card(new Color(0x12233e), new Color(0x21395c), 14);
         bubble.setLayout(new BorderLayout());
@@ -973,6 +1120,9 @@ public class AiChatPanel extends JPanel {
 
         JPanel targetMeta = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
         targetMeta.add(Widgets.badge("目标：" + target.fullLabel(), Theme.TEXT_MUTED, new Color(0x172238)));
+        if (content != null && !content.isBlank()) {
+            targetMeta.add(copyButton("复制回复", content, "回复"));
+        }
         column.add(fullWidth(targetMeta, 0, 5));
 
         if (content != null && !content.isBlank()) {
@@ -1001,6 +1151,7 @@ public class AiChatPanel extends JPanel {
         JPanel iconWrap = Widgets.transparent(new BorderLayout());
         iconWrap.add(new JLabel(Icons.of("alert", 15, Theme.RED)), BorderLayout.NORTH);
         notice.add(iconWrap, BorderLayout.WEST);
+        systemNotices.add(message);
         JTextArea text = Widgets.wrapped(message, Theme.ui(12.5f), new Color(0xf6c9c9), 34, 6);
         notice.add(text, BorderLayout.CENTER);
         if (retry != null) {
@@ -1146,6 +1297,7 @@ public class AiChatPanel extends JPanel {
         ToolCardView card;
         boolean done;
         String resultContent = "";
+        String rawOutput = "";
         boolean resultError;
 
         PendingTool(ToolCallDto call, String sessionId, String connectionId, String targetName) {
@@ -1180,9 +1332,12 @@ public class AiChatPanel extends JPanel {
             setStatus("等待批准", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
             inner.add(fullWidth(header, 0, 4));
 
+            JPanel targetRow = Widgets.transparent(new BorderLayout(6, 0));
             JTextArea targetLabel = Widgets.wrapped("目标：" + pending.targetName,
                     Theme.ui(11.5f), Theme.TEXT_MUTED, 20, 0);
-            inner.add(fullWidth(targetLabel, 0, 6));
+            targetRow.add(targetLabel, BorderLayout.CENTER);
+            targetRow.add(copyButton("复制命令", pending.call.command(), "命令"), BorderLayout.EAST);
+            inner.add(fullWidth(targetRow, 0, 6));
 
             // Command block
             CardPanel cmdCard = Widgets.card(new Color(0x080e1a), new Color(0x1a2b44), 9);
@@ -1204,7 +1359,7 @@ public class AiChatPanel extends JPanel {
             rejectBtn = Widgets.dangerButton("拒绝", Icons.of("x", 11, Theme.RED));
             rejectBtn.setToolTipText("拒绝执行该命令，并把结果告诉 AI");
             executeBtn = Widgets.successButton("执行", Icons.of("play", 11, new Color(0x03170f)));
-            executeBtn.setToolTipText("批准并在当前打开的终端中执行该命令");
+            executeBtn.setToolTipText("批准并在该卡片绑定的 SSH 会话中执行命令");
             rejectBtn.addActionListener(e -> rejectPending(pending));
             executeBtn.addActionListener(e -> executePending(pending));
             actionsRow.add(rejectBtn);
@@ -1225,15 +1380,19 @@ public class AiChatPanel extends JPanel {
             rejectBtn.setEnabled(false);
         }
 
-        void setRejected() {
+        void setRejected(String resultText) {
             setStatus("已拒绝", Theme.TEXT_MUTED, new Color(0x1a2438));
             actionsRow.setVisible(false);
+            JPanel rejectedRow = Widgets.transparent(new BorderLayout(6, 0));
+            rejectedRow.add(Widgets.label(resultText, 11.5f, Theme.TEXT_MUTED), BorderLayout.CENTER);
+            rejectedRow.add(copyButton("复制结果", resultText, "审批结果"), BorderLayout.EAST);
+            inner.add(fullWidth(rejectedRow, 2, 0));
             inner.revalidate();
             inner.repaint();
             revalidate();
         }
 
-        void setResult(boolean ok, String badge, String output, boolean error, String note) {
+        void setResult(boolean ok, String badge, String output, boolean error, String note, String rawOutput) {
             Color accent = ok ? Theme.GREEN : Theme.RED;
             setStatus(badge, accent, Theme.alpha(accent, 30));
             actionsRow.setVisible(false);
@@ -1241,10 +1400,13 @@ public class AiChatPanel extends JPanel {
             CardPanel outCard = Widgets.card(new Color(0x080e1a), error ? new Color(0x3a2028) : new Color(0x1a2b44), 9);
             outCard.setLayout(new BorderLayout(0, 4));
             outCard.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+            JPanel outputHeader = Widgets.transparent(new BorderLayout(6, 2));
             if (note != null && !note.isBlank()) {
-                outCard.add(Widgets.label(note, 11.5f, error ? new Color(0xfca5a5) : Theme.TEXT_MUTED),
-                        BorderLayout.NORTH);
+                outputHeader.add(Widgets.label(note, 11.5f, error ? new Color(0xfca5a5) : Theme.TEXT_MUTED),
+                        BorderLayout.CENTER);
             }
+            outputHeader.add(copyButton("复制结果", rawOutput, "复制实际接收的执行结果；如远端输出被截断会保留标记"), BorderLayout.EAST);
+            outCard.add(outputHeader, BorderLayout.NORTH);
             String display = output == null ? "" : output;
             if (display.length() > 3000) {
                 display = display.substring(0, 3000) + "\n…[界面仅显示前 3000 个字符，完整结果已提供给 AI]";

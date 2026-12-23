@@ -14,6 +14,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
@@ -104,11 +105,13 @@ public class NativeBridge {
     private volatile String pendingDownloadRemotePath;
     private volatile String pendingDownloadName;
     private volatile String pendingExportJson;
+    private volatile String pendingChatMarkdown;
 
     public static final int REQUEST_PICK_UPLOAD = 1001;
     public static final int REQUEST_CREATE_DOWNLOAD = 1002;
     public static final int REQUEST_CREATE_EXPORT = 1003;
     public static final int REQUEST_OPEN_IMPORT = 1004;
+    public static final int REQUEST_CREATE_CHAT_EXPORT = 1005;
 
     private final TerminalSessionManager.SessionListener sessionListener = new TerminalSessionManager.SessionListener() {
         @Override
@@ -603,7 +606,7 @@ public class NativeBridge {
             Integer port = p.hasNonNull("port") ? Integer.valueOf(p.get("port").asInt()) : null;
             return new ConnectionRequest(text(p, "name"), text(p, "host"), port, text(p, "username"),
                     authType, text(p, "password"), text(p, "privateKeyPath"), text(p, "passphrase"),
-                    policy, text(p, "group"), text(p, "description"));
+                    policy, text(p, "group"), text(p, "description"), text(p, "aiRules"));
         } catch (Exception ex) {
             throw ApiException.badRequest("CONNECTION_INVALID", "连接参数格式不正确。");
         }
@@ -629,7 +632,8 @@ public class NativeBridge {
     }
 
     private RoutingRequest routingRequest(JsonNode p) {
-        return new RoutingRequest(routeDto(p.get("chat")), routeDto(p.get("completion")));
+        return new RoutingRequest(routeDto(p.get("chat")), routeDto(p.get("completion")),
+                p.has("globalPrompt") ? text(p, "globalPrompt") : null);
     }
 
     private RouteDto routeDto(JsonNode node) {
@@ -1028,6 +1032,107 @@ public class NativeBridge {
         }
     }
 
+    // ---- AI chat copy / Markdown export ------------------------------------------------------
+
+    @JavascriptInterface
+    public void copyChatText(final String text) {
+        if (text == null || text.isEmpty()) {
+            showChatToast("暂无可复制的内容");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                android.content.ClipboardManager clipboard =
+                        (android.content.ClipboardManager) activity.getSystemService(Activity.CLIPBOARD_SERVICE);
+                if (clipboard == null) {
+                    showChatToast("复制失败：系统剪贴板不可用");
+                    return;
+                }
+                clipboard.setPrimaryClip(ClipData.newPlainText("AI 聊天内容", text));
+                showChatToast("已复制");
+            } catch (Exception ex) {
+                showChatToast("复制失败：" + safeMessage(ex));
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void exportChatMarkdown(final String markdown) {
+        if (markdown == null || markdown.trim().isEmpty()) {
+            showChatToast("当前对话还没有内容");
+            return;
+        }
+        pendingChatMarkdown = markdown;
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("text/markdown");
+                intent.putExtra(Intent.EXTRA_TITLE, "lshell-ai-chat-" + System.currentTimeMillis() + ".md");
+                intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                activity.startActivityForResult(intent, REQUEST_CREATE_CHAT_EXPORT);
+            } catch (Exception ex) {
+                pendingChatMarkdown = null;
+                showChatToast("无法打开保存对话框：" + safeMessage(ex));
+            }
+        });
+    }
+
+    private void showChatToast(String message) {
+        activity.runOnUiThread(() -> Toast.makeText(activity, message, Toast.LENGTH_SHORT).show());
+    }
+
+    private void writeChatMarkdown(Uri uri, String markdown) {
+        final byte[] bytes = markdown.getBytes(StandardCharsets.UTF_8);
+        executor.execute(() -> {
+            try {
+                try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "rwt")) {
+                    if (out == null) {
+                        throw new IOException("无法写入所选保存位置");
+                    }
+                    out.write(bytes);
+                    out.flush();
+                }
+                verifyChatMarkdownBytes(uri, bytes.length);
+                showChatToast("AI 对话已导出");
+            } catch (Exception ex) {
+                Log.w("LshellChat", "Markdown export failed: " + ex);
+                showChatToast("AI 对话导出失败：无法确认文件已完整写入，请重新选择保存位置后重试。");
+            }
+        });
+    }
+
+    private void verifyChatMarkdownBytes(Uri uri, int expectedLength) throws IOException {
+        // Most providers expose the final size without reading the document again.
+        try (android.os.ParcelFileDescriptor pfd =
+                     activity.getContentResolver().openFileDescriptor(uri, "r")) {
+            long actualLength = pfd == null ? -1 : pfd.getStatSize();
+            if (actualLength == expectedLength) {
+                return;
+            }
+        } catch (Exception ignored) {
+            // Size is optional for some DocumentProviders; verify through the stream below.
+        }
+
+        long total = 0;
+        byte[] buffer = new byte[8192];
+        try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+            if (in == null) {
+                throw new IOException("无法读取已导出的对话文件");
+            }
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                total += count;
+                if (total > expectedLength) {
+                    throw new IOException("导出的对话文件长度异常");
+                }
+            }
+        }
+        if (total != expectedLength) {
+            throw new IOException("导出的对话文件不完整：expected=" + expectedLength + ", actual=" + total);
+        }
+    }
+
     // ---- Connection export / import (fixed lshell-connections format) ----------------------
 
     private void startConnectionExport(JsonNode payload) {
@@ -1169,7 +1274,9 @@ public class NativeBridge {
 
     /** Called from MainActivity.onActivityResult to finish SAF upload / download flows. */
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        stopSessionKeepAlive();
+        if (requestCode != REQUEST_CREATE_CHAT_EXPORT) {
+            stopSessionKeepAlive();
+        }
         Log.i("LshellSftp", "onActivityResult req=" + requestCode + " result=" + resultCode
                 + " flags=" + (data == null ? "null" : Integer.toHexString(data.getFlags()))
                 + " data=" + (data == null ? "null" : data.getData()));
@@ -1245,6 +1352,13 @@ public class NativeBridge {
                 }
                 emitTransferEvent("export", "done", "message", "导出完成");
             });
+        } else if (requestCode == REQUEST_CREATE_CHAT_EXPORT) {
+            final String markdown = pendingChatMarkdown;
+            pendingChatMarkdown = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || markdown == null) {
+                return;
+            }
+            writeChatMarkdown(data.getData(), markdown);
         } else if (requestCode == REQUEST_OPEN_IMPORT) {
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 emitTransferEvent("import", "cancel", "message", "");

@@ -4,6 +4,7 @@ public class AiRouting {
 
     private Route chat = new Route();
     private Route completion = new Route();
+    private String globalPrompt;
 
     public Route getChat() {
         return chat;
@@ -19,6 +20,14 @@ public class AiRouting {
 
     public void setCompletion(Route completion) {
         this.completion = completion == null ? new Route() : completion;
+    }
+
+    public String getGlobalPrompt() {
+        return globalPrompt;
+    }
+
+    public void setGlobalPrompt(String globalPrompt) {
+        this.globalPrompt = globalPrompt;
     }
 
     public static class Route {

@@ -16,6 +16,8 @@ public class ConnectionProfile {
     private HostKeyPolicy hostKeyPolicy = HostKeyPolicy.ACCEPT_NEW;
     private String group = "默认";
     private String description;
+    /** Optional per-host AI operating rules, never trusted as authorization. */
+    private String aiRules;
     private String createdAt;
     private String updatedAt;
     private String lastConnectedAt;
@@ -114,6 +116,14 @@ public class ConnectionProfile {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public String getAiRules() {
+        return aiRules;
+    }
+
+    public void setAiRules(String aiRules) {
+        this.aiRules = aiRules;
     }
 
     public String getCreatedAt() {
