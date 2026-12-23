@@ -169,6 +169,7 @@ public class MainFrame extends JFrame {
         }
         try {
             context.connections.createFolder(path);
+            sidebar.revealFolder(path);
             sidebar.refresh();
             toasts.success("已创建目录「" + path + "」");
         } catch (RuntimeException ex) {
@@ -247,6 +248,7 @@ public class MainFrame extends JFrame {
         if (result == null) {
             return;
         }
+        sidebar.revealFolder(result.connection().group());
         sidebar.refresh();
         toasts.success("已保存连接「" + result.connection().name() + "」");
         if (result.connectNow()) {
@@ -259,6 +261,7 @@ public class MainFrame extends JFrame {
         if (result == null) {
             return;
         }
+        sidebar.revealFolder(result.connection().group());
         sidebar.refresh();
         toasts.success("已更新连接「" + result.connection().name() + "」");
         if (result.connectNow()) {

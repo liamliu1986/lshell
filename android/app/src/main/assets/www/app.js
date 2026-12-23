@@ -75,7 +75,7 @@ function fmtTime(ms) {
 const state = {
     connections: [],
     folders: [],
-    collapsedFolders: new Set(),
+    expandedFolders: new Set(),
     providers: [],
     routing: { chat: { providerId: '', model: '' }, completion: { providerId: '', model: '' } },
     active: null,          // { sessionId, connection, term, fit, closed }
@@ -1024,6 +1024,23 @@ function folderParent(path) {
     return i >= 0 ? path.substring(0, i) : '';
 }
 
+function isFolderExpanded(expanded, path, searching) {
+    return !!searching || expanded.has(path);
+}
+
+function toggleFolderExpansion(expanded, path) {
+    if (expanded.has(path)) expanded.delete(path);
+    else expanded.add(path);
+}
+
+function revealFolderPath(expanded, path) {
+    let current = path && path !== '默认' ? String(path) : '';
+    while (current) {
+        expanded.add(current);
+        current = folderParent(current);
+    }
+}
+
 function connCardHtml(c, compact, depth) {
     depth = depth || 0;
     const active = state.active && state.active.connection && state.active.connection.id === c.id;
@@ -1074,8 +1091,7 @@ function bindFolderRows(container) {
         row.addEventListener('click', e => {
             if (e.target.closest('[data-folder-menu]')) return;
             const path = row.dataset.folder;
-            if (state.collapsedFolders.has(path)) state.collapsedFolders.delete(path);
-            else state.collapsedFolders.add(path);
+            toggleFolderExpansion(state.expandedFolders, path);
             renderConnections();
         });
         const menuBtn = row.querySelector('[data-folder-menu]');
@@ -1119,15 +1135,15 @@ function renderConnections() {
     let html = '';
     const renderNode = (parent, depth) => {
         for (const folder of (childFolders.get(parent) || [])) {
-            const collapsed = state.collapsedFolders.has(folder);
+            const expanded = isFolderExpanded(state.expandedFolders, folder, false);
             html += '<div class="folder-row" data-folder="' + esc(folder) + '" style="margin-left:' + (depth * 16) + 'px">' +
-                '<span class="folder-chevron">' + (collapsed ? '▸' : '▾') + '</span>' +
+                '<span class="folder-chevron">' + (expanded ? '▾' : '▸') + '</span>' +
                 '<span class="folder-ico">' + FOLDER_SVG + '</span>' +
                 '<span class="folder-name">' + esc(folderLeaf(folder)) + '</span>' +
                 '<span class="folder-count">' + countConns(folder) + '</span>' +
                 '<button class="mini-btn folder-menu" data-folder-menu="' + esc(folder) + '" aria-label="目录操作">⋯</button>' +
                 '</div>';
-            if (!collapsed) renderNode(folder, depth + 1);
+            if (expanded) renderNode(folder, depth + 1);
         }
         for (const c of (directConns.get(parent) || [])) {
             html += connCardHtml(c, false, depth);
@@ -1184,6 +1200,7 @@ function openCreateFolderModal(parentPath) {
         btn.disabled = true;
         try {
             await call('connections.createFolder', { path });
+            revealFolderPath(state.expandedFolders, path);
             closeModal();
             await refreshConnections();
             toast('已创建目录「' + path + '」', 'success');
@@ -1392,6 +1409,7 @@ function openConnectionModal(existing, defaults) {
                 let saved;
                 if (editing) saved = await call('connections.update', Object.assign({ id: existing.id }, payload));
                 else saved = await call('connections.create', payload);
+                revealFolderPath(state.expandedFolders, saved.group);
                 closeModal();
                 await refreshConnections();
                 toast(editing ? '连接已保存' : '连接已创建', 'success');
@@ -3573,7 +3591,10 @@ if (typeof module !== 'undefined' && module.exports) {
         unknownCommandRisk,
         toolRiskHtml,
         appendAiRuleTemplate,
-        aiMentionAcceptsKey
+        aiMentionAcceptsKey,
+        isFolderExpanded,
+        toggleFolderExpansion,
+        revealFolderPath
     };
 }
 

@@ -34,11 +34,9 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -58,7 +56,7 @@ public class ConnectionSidebar extends JPanel {
 
     private final List<ConnectionDto> all = new ArrayList<>();
     private final List<String> folders = new ArrayList<>();
-    private final Set<String> collapsedFolders = new HashSet<>();
+    private final FolderExpansion folderExpansion = new FolderExpansion();
     private String activeConnectionId;
 
     private Runnable onNewConnection = () -> {
@@ -348,6 +346,11 @@ public class ConnectionSidebar extends JPanel {
         refreshAiStatus();
     }
 
+    /** Makes a saved connection or newly created folder visible on the next refresh. */
+    public void revealFolder(String path) {
+        folderExpansion.reveal(path);
+    }
+
     public void refreshAiStatus() {
         try {
             RoutingDto routing = context.providers.getRouting();
@@ -432,8 +435,9 @@ public class ConnectionSidebar extends JPanel {
             if (!query.isEmpty() && !subtreeHasMatch(child, query, childFolders, directConnections)) {
                 continue;
             }
-            boolean expanded = !collapsedFolders.contains(child);
-            listColumn.add(buildFolderRow(child, depth, expanded, countConnections(child, childFolders, directConnections)));
+            boolean expanded = folderExpansion.isExpanded(child, !query.isEmpty());
+            listColumn.add(buildFolderRow(child, depth, expanded,
+                    countConnections(child, childFolders, directConnections), query.isEmpty()));
             rendered[0]++;
             listColumn.add(Box.createVerticalStrut(5));
             if (expanded) {
@@ -544,7 +548,7 @@ public class ConnectionSidebar extends JPanel {
         return panel;
     }
 
-    private JComponent buildFolderRow(String path, int depth, boolean expanded, int count) {
+    private JComponent buildFolderRow(String path, int depth, boolean expanded, int count, boolean canToggle) {
         String leaf = leafName(path);
         Color baseBg = new Color(0x0c1628);
         Color baseBorder = new Color(0x1a2a44);
@@ -574,7 +578,9 @@ public class ConnectionSidebar extends JPanel {
         actions.add(rename);
         actions.add(delete);
         row.add(actions, BorderLayout.EAST);
-        row.setToolTipText("点击展开/折叠目录 " + path);
+        row.setToolTipText(canToggle
+                ? "点击展开/折叠目录 " + path
+                : "搜索时自动展开匹配目录；清空搜索后可手动折叠");
         // Match CardPanel's default alignment so BoxLayout stretches folder rows to the sidebar width.
         row.setAlignmentX(Component.CENTER_ALIGNMENT);
 
@@ -593,10 +599,8 @@ public class ConnectionSidebar extends JPanel {
 
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getButton() == MouseEvent.BUTTON1) {
-                    if (!collapsedFolders.remove(path)) {
-                        collapsedFolders.add(path);
-                    }
+                if (e.getButton() == MouseEvent.BUTTON1 && canToggle) {
+                    folderExpansion.toggle(path);
                     rebuild();
                 }
             }
