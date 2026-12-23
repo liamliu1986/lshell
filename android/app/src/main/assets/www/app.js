@@ -2097,6 +2097,11 @@ function chooseAiMention(index) {
     input.focus();
 }
 
+function aiMentionAcceptsKey(e) {
+    // Shift+Enter must remain a newline even while the @ completion popup is open.
+    return e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey);
+}
+
 function handleAiMentionKey(e) {
     if (!ai.mentionMatches.length) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -2107,7 +2112,7 @@ function handleAiMentionKey(e) {
         renderAiMention();
         return true;
     }
-    if (e.key === 'Enter' || e.key === 'Tab') {
+    if (aiMentionAcceptsKey(e)) {
         e.preventDefault();
         chooseAiMention(ai.mentionIndex);
         return true;
@@ -3490,7 +3495,8 @@ if (typeof module !== 'undefined' && module.exports) {
         findHistoryToolContent,
         toolCallOccurrence,
         toolResultCopyText,
-        appendAiRuleTemplate
+        appendAiRuleTemplate,
+        aiMentionAcceptsKey
     };
 }
 

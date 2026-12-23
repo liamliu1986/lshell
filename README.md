@@ -82,7 +82,7 @@ java -jar target/lshell.jar
 脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.3.0.exe
+dist\Lshell-Setup-0.3.1.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -126,7 +126,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.3.0.apk
+dist\Lshell-Android-0.3.1.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。

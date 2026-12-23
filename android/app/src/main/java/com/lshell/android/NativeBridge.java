@@ -57,6 +57,7 @@ import com.lshell.store.AppStore;
 import com.lshell.update.UpdateSupport;
 import com.lshell.update.UpdateSupport.UpdateInfo;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.FileOutputStream;
@@ -1082,54 +1083,54 @@ public class NativeBridge {
         activity.runOnUiThread(() -> Toast.makeText(activity, message, Toast.LENGTH_SHORT).show());
     }
 
-    private void writeChatMarkdown(Uri uri, String markdown) {
+    private void writeChatMarkdown(Uri uri, String markdown, String displayName) {
         final byte[] bytes = markdown.getBytes(StandardCharsets.UTF_8);
         executor.execute(() -> {
             try {
-                try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "rwt")) {
-                    if (out == null) {
-                        throw new IOException("无法写入所选保存位置");
-                    }
-                    out.write(bytes);
-                    out.flush();
-                }
-                verifyChatMarkdownBytes(uri, bytes.length);
+                writeVerifiedDocument(uri, bytes);
                 showChatToast("AI 对话已导出");
             } catch (Exception ex) {
-                Log.w("LshellChat", "Markdown export failed: " + ex);
-                showChatToast("AI 对话导出失败：无法确认文件已完整写入，请重新选择保存位置后重试。");
+                Log.w("LshellChat", "Markdown export failed, trying fallbacks: " + ex);
+                if (writeDocumentByPath(uri, bytes)) {
+                    showChatToast("AI 对话已导出");
+                    return;
+                }
+                try {
+                    String savedName = exportToDownloadsFolder(bytes, displayName, "text/markdown");
+                    showChatToast("AI 对话已保存到 下载/Lshell/" + savedName);
+                } catch (Exception fallbackEx) {
+                    Log.w("LshellChat", "Markdown fallback export failed: " + fallbackEx);
+                    showChatToast("AI 对话导出失败：无法写入或校验所选文件，请更换保存位置后重试。");
+                }
             }
         });
     }
 
-    private void verifyChatMarkdownBytes(Uri uri, int expectedLength) throws IOException {
-        // Most providers expose the final size without reading the document again.
-        try (android.os.ParcelFileDescriptor pfd =
-                     activity.getContentResolver().openFileDescriptor(uri, "r")) {
-            long actualLength = pfd == null ? -1 : pfd.getStatSize();
-            if (actualLength == expectedLength) {
-                return;
+    /** Writes a picked document and reads it back to reject silent truncation or empty files. */
+    private void writeVerifiedDocument(Uri uri, byte[] expected) throws IOException {
+        try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "rwt")) {
+            if (out == null) {
+                throw new IOException("无法写入所选保存位置");
             }
-        } catch (Exception ignored) {
-            // Size is optional for some DocumentProviders; verify through the stream below.
+            out.write(expected);
+            out.flush();
         }
-
-        long total = 0;
-        byte[] buffer = new byte[8192];
         try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
             if (in == null) {
-                throw new IOException("无法读取已导出的对话文件");
+                throw new IOException("无法读取已导出的文件");
             }
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(32, expected.length));
+            byte[] chunk = new byte[8192];
             int count;
-            while ((count = in.read(buffer)) != -1) {
-                total += count;
-                if (total > expectedLength) {
-                    throw new IOException("导出的对话文件长度异常");
+            while ((count = in.read(chunk)) != -1) {
+                buffer.write(chunk, 0, count);
+                if (buffer.size() > expected.length) {
+                    throw new IOException("导出的文件长度异常");
                 }
             }
-        }
-        if (total != expectedLength) {
-            throw new IOException("导出的对话文件不完整：expected=" + expectedLength + ", actual=" + total);
+            if (!Arrays.equals(expected, buffer.toByteArray())) {
+                throw new IOException("导出的文件内容不完整或与原文不一致");
+            }
         }
     }
 
@@ -1215,9 +1216,14 @@ public class NativeBridge {
         if (path == null) {
             return false;
         }
-        try (OutputStream out = new FileOutputStream(path)) {
-            out.write(bytes);
-            out.flush();
+        try {
+            try (OutputStream out = new FileOutputStream(path)) {
+                out.write(bytes);
+                out.flush();
+            }
+            if (!Arrays.equals(bytes, java.nio.file.Files.readAllBytes(new File(path).toPath()))) {
+                throw new IOException("直接写入后校验失败");
+            }
             return true;
         } catch (Exception ex) {
             Log.w("LshellSftp", "direct path write failed: " + ex);
@@ -1226,30 +1232,32 @@ public class NativeBridge {
     }
 
     /** Fallback export target: the public Downloads/Lshell folder via MediaStore. */
-    private void exportToDownloadsFolder(byte[] bytes, String displayName) {
+    private String exportToDownloadsFolder(byte[] bytes, String displayName, String mimeType) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Lshell");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri target = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (target == null) {
+            throw new IOException("无法在“下载”目录创建文件");
+        }
+        boolean published = false;
         try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "application/json");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Lshell");
-            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            Uri target = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (target == null) {
-                throw new IOException("无法在“下载”目录创建文件");
-            }
-            try (OutputStream out = activity.getContentResolver().openOutputStream(target, "w")) {
-                if (out == null) {
-                    throw new IOException("无法写入“下载”目录");
-                }
-                out.write(bytes);
-                out.flush();
-            }
+            writeVerifiedDocument(target, bytes);
             ContentValues done = new ContentValues();
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
             activity.getContentResolver().update(target, done, null, null);
-            emitTransferEvent("export", "done", "message", "已保存到 下载/Lshell/" + displayName);
-        } catch (Exception ex) {
-            emitTransferEvent("export", "error", "message", "导出失败：" + safeMessage(ex));
+            published = true;
+            return displayNameOf(target, displayName);
+        } finally {
+            if (!published) {
+                try {
+                    activity.getContentResolver().delete(target, null, null);
+                } catch (Exception ignored) {
+                    // Best-effort cleanup of an incomplete pending download.
+                }
+            }
         }
     }
 
@@ -1317,40 +1325,23 @@ public class NativeBridge {
             final String displayName = displayNameOf(uri, "lshell-connections.json");
             executor.execute(() -> {
                 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-                try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "rwt")) {
-                    if (out == null) {
-                        throw new IOException("无法写入所选保存位置");
-                    }
-                    out.write(bytes);
-                    out.flush();
+                try {
+                    writeVerifiedDocument(uri, bytes);
+                    emitTransferEvent("export", "done", "message", "导出完成");
+                    return;
                 } catch (Exception ex) {
                     Log.w("LshellSftp", "SAF export failed, trying direct path: " + ex);
-                    if (writeDocumentByPath(uri, bytes)) {
-                        emitTransferEvent("export", "done", "message", "导出完成");
-                        return;
-                    }
-                    exportToDownloadsFolder(bytes, displayName);
+                }
+                if (writeDocumentByPath(uri, bytes)) {
+                    emitTransferEvent("export", "done", "message", "导出完成");
                     return;
                 }
-                long written = -1;
-                try (android.os.ParcelFileDescriptor pfd =
-                             activity.getContentResolver().openFileDescriptor(uri, "r")) {
-                    written = pfd == null ? -1 : pfd.getStatSize();
-                } catch (Exception ignored) {
-                    // length unknown
+                try {
+                    String savedName = exportToDownloadsFolder(bytes, displayName, "application/json");
+                    emitTransferEvent("export", "done", "message", "已保存到 下载/Lshell/" + savedName);
+                } catch (Exception ex) {
+                    emitTransferEvent("export", "error", "message", "导出失败：" + safeMessage(ex));
                 }
-                if (written <= 0) {
-                    // Some document providers silently drop writes; fall back to the public Downloads folder.
-                    Log.w("LshellSftp", "SAF export produced an empty file, falling back to Downloads");
-                    try {
-                        activity.getContentResolver().delete(uri, null, null);
-                    } catch (Exception ignored) {
-                        // ignore cleanup failure
-                    }
-                    exportToDownloadsFolder(bytes, displayName);
-                    return;
-                }
-                emitTransferEvent("export", "done", "message", "导出完成");
             });
         } else if (requestCode == REQUEST_CREATE_CHAT_EXPORT) {
             final String markdown = pendingChatMarkdown;
@@ -1358,7 +1349,8 @@ public class NativeBridge {
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || markdown == null) {
                 return;
             }
-            writeChatMarkdown(data.getData(), markdown);
+            Uri uri = data.getData();
+            writeChatMarkdown(uri, markdown, displayNameOf(uri, "lshell-ai-chat.md"));
         } else if (requestCode == REQUEST_OPEN_IMPORT) {
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 emitTransferEvent("import", "cancel", "message", "");
@@ -1424,6 +1416,30 @@ public class NativeBridge {
 
     /** Resolves the real filesystem path of a document uri via the {@code _data} column. */
     private String resolveFilePath(Uri uri) {
+        // Some Downloads providers encode the absolute path directly in the document id,
+        // but do not expose _data or issue a writable URI grant (notably MuMu's image).
+        String documentId = null;
+        try {
+            documentId = android.provider.DocumentsContract.getDocumentId(uri);
+        } catch (Exception ignored) {
+            // Not a DocumentsContract URI.
+        }
+        if (documentId != null && documentId.startsWith("raw:")) {
+            String rawPath = documentId.substring("raw:".length());
+            if (!rawPath.isBlank()) {
+                return rawPath;
+            }
+        }
+        String encodedPath = uri.getLastPathSegment();
+        if (encodedPath != null) {
+            String decoded = Uri.decode(encodedPath);
+            if (decoded.startsWith("raw:")) {
+                String rawPath = decoded.substring("raw:".length());
+                if (!rawPath.isBlank()) {
+                    return rawPath;
+                }
+            }
+        }
         try (Cursor cursor = activity.getContentResolver().query(uri,
                 new String[]{"_data"}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {

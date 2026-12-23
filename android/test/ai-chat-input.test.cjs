@@ -1,0 +1,19 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { aiMentionAcceptsKey } = require('../app/src/main/assets/www/app.js');
+
+test('Enter and Tab accept the active mention', () => {
+    assert.equal(aiMentionAcceptsKey({ key: 'Enter', shiftKey: false }), true);
+    assert.equal(aiMentionAcceptsKey({ key: 'Tab', shiftKey: false }), true);
+});
+
+test('Shift+Enter stays a newline while mention suggestions are open', () => {
+    assert.equal(aiMentionAcceptsKey({ key: 'Enter', shiftKey: true }), false);
+});
+
+test('other keys are not handled as mention acceptance', () => {
+    assert.equal(aiMentionAcceptsKey({ key: 'Escape', shiftKey: false }), false);
+    assert.equal(aiMentionAcceptsKey({ key: 'ArrowDown', shiftKey: false }), false);
+});
