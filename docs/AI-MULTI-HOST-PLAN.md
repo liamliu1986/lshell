@@ -132,6 +132,11 @@
 - 桌面和 Android 的连接目录由默认展开改为默认折叠，仅保留当前窗口内手动展开状态；桌面搜索仍自动展开匹配路径，清空搜索后恢复手动状态。
 - 新建、编辑连接或创建目录后自动展开所在路径，避免保存结果不可见。新增目录展开状态单元测试和 Android JavaScript 回归；桌面 169 项测试、Android release 编译及 Swing 实际组件渲染检查通过。
 
+**修复桌面应用内版本显示与更新判断（v0.4.2，2026-12-23）**
+
+- v0.4.0 / v0.4.1 发版时漏改独立的 `UpdateSupport.CURRENT_VERSION`，导致 Windows 安装包文件版本已更新，侧栏、更新对话框和“已是最新版本”提示仍使用 0.3.2，并会反复提示更新。v0.4.2 将该常量与 Maven、Android `versionName` 同步为 0.4.2，Android `versionCode` 为 17。
+- 新增发版一致性测试，直接核对 `UpdateSupport.CURRENT_VERSION`、`pom.xml` 与 Android `lshellVersion`，避免再次漏改。Android 运行时仍优先读取系统 `PackageManager` 的实际 `versionName`。
+
 ---
 
 ## 阶段二：命令风险分级、审批与审计（v0.4.x）
@@ -293,7 +298,7 @@
 2. 桌面端与 Android 端共享的 Java 代码保持既定 Java 17 兼容约束和序列化约定。
 3. 正常流程、断开连接、超时、拒绝、配置缺失和旧数据升级均有测试或手工验收记录。
 4. `.\mvnw.cmd clean package`、`.\android\build-apk.ps1` 通过；涉及安装包时再运行 `.\installer\build-installer.ps1 -SkipJar`。
-5. 更新 README、`docs/GUIDE.md` 和必要的版本号。
+5. 更新 README、`docs/GUIDE.md` 和必要的版本号；发布时必须同步 `pom.xml`、`android/app/build.gradle.kts` 的 `lshellVersion` / `versionCode`，以及 `UpdateSupport.CURRENT_VERSION`，并通过发版一致性测试。
 6. 如发布版本，提交并推送代码，上传 Windows 安装包与 Android APK，核对 Release 资产后清理新构建的 `dist` 文件。
 
 ## 推荐的下一步

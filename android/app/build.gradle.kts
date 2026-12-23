@@ -5,10 +5,10 @@ plugins {
     id("com.android.application")
 }
 
-val lshellVersion = "0.4.1"
+val lshellVersion = "0.4.2"
 // Optional overrides used when producing a test build (e.g. an older versionName to verify the updater).
 val effectiveVersion = (project.findProperty("lshellVersionOverride") as String?) ?: lshellVersion
-val effectiveVersionCode = (project.findProperty("lshellVersionCodeOverride") as String?)?.toInt() ?: 16
+val effectiveVersionCode = (project.findProperty("lshellVersionCodeOverride") as String?)?.toInt() ?: 17
 val keystorePath = System.getenv("LSHELL_KEYSTORE")
 
 // Android counterpart of the desktop application. Shared core sources (models,

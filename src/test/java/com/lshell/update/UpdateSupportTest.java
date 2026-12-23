@@ -7,6 +7,10 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -76,6 +80,28 @@ class UpdateSupportTest {
         assertTrue(UpdateSupport.downloadUrls("  ").isEmpty());
         assertEquals(java.util.List.of("https://example.com/a.apk"),
                 UpdateSupport.downloadUrls("https://example.com/a.apk"));
+    }
+
+    @Test
+    void desktopVersionStaysInSyncWithReleaseMetadata() throws Exception {
+        String pom = Files.readString(Path.of("pom.xml"), StandardCharsets.UTF_8);
+        String mavenVersion = firstMatch(pom,
+                Pattern.compile("<artifactId>lshell</artifactId>\\s*<version>([^<]+)</version>"));
+        assertEquals(UpdateSupport.CURRENT_VERSION, mavenVersion,
+                "UpdateSupport.CURRENT_VERSION 必须与 pom.xml 同步");
+
+        String gradle = Files.readString(Path.of("android/app/build.gradle.kts"), StandardCharsets.UTF_8);
+        String androidVersion = firstMatch(gradle,
+                Pattern.compile("val lshellVersion = \"([^\"]+)\""));
+        assertEquals(UpdateSupport.CURRENT_VERSION, androidVersion,
+                "UpdateSupport.CURRENT_VERSION 必须与 Android versionName 同步");
+        assertFalse(UpdateSupport.isNewer(UpdateSupport.CURRENT_VERSION, UpdateSupport.CURRENT_VERSION));
+    }
+
+    private static String firstMatch(String text, Pattern pattern) {
+        Matcher matcher = pattern.matcher(text);
+        assertTrue(matcher.find(), () -> "版本元数据不匹配：" + pattern.pattern());
+        return matcher.group(1);
     }
 
     @Test
