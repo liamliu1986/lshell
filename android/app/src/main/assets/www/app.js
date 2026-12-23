@@ -2258,7 +2258,9 @@ function toolCardHtml(entry, ti) {
     if (tool.status === 'pending') badgeHtml = '<span class="tool-badge pending">等待批准</span>';
     else if (tool.status === 'executing') badgeHtml = '<span class="tool-badge executing">正在执行…</span>';
     else if (tool.status === 'rejected') badgeHtml = '<span class="tool-badge rejected">已拒绝</span>';
-    else {
+    else if (tool.status === 'done' && !tool.error && tool.result && !exitCodeKnown(tool.result)) {
+        badgeHtml = '<span class="tool-badge done">已结束 · 退出码未知 · ' + fmtTime(tool.result.durationMs) + '</span>';
+    } else {
         const r = tool.result;
         if (tool.error) {
             if (r && r.timedOut) badgeHtml = '<span class="tool-badge fail">执行超时 · ' + fmtTime(r.durationMs) + '</span>';
@@ -2401,14 +2403,20 @@ function toolResultCopyText(entry, tool, history, occurrence = 0) {
     return findHistoryToolContent(history, tool.call && tool.call.id, entry, tool.call, occurrence);
 }
 
+function exitCodeKnown(result) {
+    return Number.isInteger(result.exitCode) && result.exitCode !== -1;
+}
+
 function toolStatusMarkdown(tool) {
     if (tool.status === 'pending') return '等待批准';
     if (tool.status === 'executing') return '正在执行';
     if (tool.status === 'rejected') return '已拒绝';
     if (tool.result) {
         const r = tool.result;
-        let status = r.timedOut ? '执行超时' : (r.exitCode === 0 ? '执行成功' : '执行失败');
-        status += '；exit ' + r.exitCode + '；耗时 ' + fmtTime(r.durationMs);
+        let status = r.timedOut ? '执行超时'
+            : (!exitCodeKnown(r) ? '已结束，退出码未知' : (r.exitCode === 0 ? '执行成功' : '执行失败'));
+        status += exitCodeKnown(r) ? '；exit ' + r.exitCode : '；exit unknown';
+        status += '；耗时 ' + fmtTime(r.durationMs);
         if (r.truncated) status += '；结果本身已被标记为截断';
         return status;
     }
@@ -2634,7 +2642,7 @@ function requestAi(preferredSessionId) {
 }
 
 function historyTextFromResult(r) {
-    let s = 'exit code: ' + r.exitCode + '\n';
+    let s = 'exit code: ' + (exitCodeKnown(r) ? r.exitCode : 'unknown') + '\n';
     if (r.timedOut) s += 'timed out: true\n';
     if (r.truncated) s += 'output truncated: true\n';
     s += (r.output && r.output.length ? r.output : '(no output)');
@@ -2669,7 +2677,7 @@ function executeTool(entry, ti) {
         ai.executingTool = false;
         tool.status = 'done';
         tool.result = result;
-        tool.error = result.exitCode !== 0 || result.timedOut;
+        tool.error = (exitCodeKnown(result) && result.exitCode !== 0) || result.timedOut;
         ai.history.push({
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
             content: historyTextFromResult(result), error: tool.error, target: entry.target,
@@ -3495,6 +3503,9 @@ if (typeof module !== 'undefined' && module.exports) {
         findHistoryToolContent,
         toolCallOccurrence,
         toolResultCopyText,
+        exitCodeKnown,
+        historyTextFromResult,
+        toolStatusMarkdown,
         appendAiRuleTemplate,
         aiMentionAcceptsKey
     };

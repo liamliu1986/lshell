@@ -85,10 +85,11 @@ public class TerminalSessionManager {
             throw ApiException.badRequest("SSH_COMMAND_TOO_LONG", "命令过长。");
         }
         SshTerminalSession session = require(sessionId);
+        ConnectionRuntime connection = session.connectionRuntime();
         int timeout = timeoutSeconds == null
                 ? properties.getExecDefaultTimeoutSeconds()
                 : Math.max(1, Math.min(300, timeoutSeconds));
-        return session.execInShell(command, timeout, properties.getExecMaxOutputChars());
+        return sshClient.exec(connection, command, timeout);
     }
 
     public void closeSession(String sessionId) {

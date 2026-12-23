@@ -30,6 +30,7 @@ import java.util.function.Consumer;
 public class SshTerminalSession implements TtyConnector {
 
     private final String id;
+    private final ConnectionRuntime connectionRuntime;
     private final String connectionId;
     private final String name;
     private final String host;
@@ -57,6 +58,7 @@ public class SshTerminalSession implements TtyConnector {
     public SshTerminalSession(String id, ConnectionRuntime conn, JSch jsch, Session ssh, ChannelShell channel,
                               int cols, int rows, Consumer<SshTerminalSession> onTerminated) throws IOException {
         this.id = id;
+        this.connectionRuntime = conn;
         this.connectionId = conn.id();
         this.name = conn.name();
         this.host = conn.host();
@@ -75,6 +77,14 @@ public class SshTerminalSession implements TtyConnector {
 
     public String id() {
         return id;
+    }
+
+    public String connectionId() {
+        return connectionId;
+    }
+
+    public ConnectionRuntime connectionRuntime() {
+        return connectionRuntime;
     }
 
     public Session sshSession() {

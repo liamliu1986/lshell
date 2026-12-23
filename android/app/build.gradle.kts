@@ -29,6 +29,7 @@ val syncSharedSources = tasks.register<Sync>("syncSharedSources") {
             "com/lshell/update/UpdateSupport.java",
             "com/lshell/monitor/**",
             "com/lshell/ssh/KnownHostsRepository.java",
+            "com/lshell/ssh/SshAlgorithmCompatibility.java",
             "com/lshell/ssh/ShellCommandCapture.java",
             "com/lshell/ai/AiClientRegistry.java",
             "com/lshell/ai/AiPrompts.java",

@@ -43,41 +43,11 @@ public class SshClientService {
                                    Consumer<String> outputConsumer, Runnable closeListener,
                                    Consumer<SshTerminalSession> onTerminated) {
         Path knownHostsFile = properties.getDataDir().resolve("known_hosts");
-        JSch jsch = new JSch();
-        jsch.setHostKeyRepository(new KnownHostsRepository(knownHostsFile, conn.hostKeyPolicy()));
-
-        if (conn.authType() == AuthType.PRIVATE_KEY) {
-            String keyPath = expandHome(conn.privateKeyPath());
-            if (keyPath == null || keyPath.isBlank() || !Files.isRegularFile(Paths.get(keyPath))) {
-                throw ApiException.badRequest("SSH_KEY_NOT_FOUND", "私钥文件不存在或应用无权读取：" + keyPath);
-            }
-            try {
-                if (conn.passphrase() != null && !conn.passphrase().isEmpty()) {
-                    jsch.addIdentity(keyPath, conn.passphrase());
-                } else {
-                    jsch.addIdentity(keyPath);
-                }
-            } catch (JSchException ex) {
-                throw ApiException.badRequest("SSH_KEY_INVALID",
-                        "无法加载私钥文件：" + keyPath + "。请检查文件格式或私钥口令。");
-            }
-        }
-
         Session session = null;
         try {
-            session = jsch.getSession(conn.username(), conn.host(), conn.port());
-            session.setConfig("StrictHostKeyChecking", "yes");
-            session.setConfig("HashKnownHosts", "no");
-            session.setConfig("PreferredAuthentications",
-                    conn.authType() == AuthType.PASSWORD ? "password,keyboard-interactive" : "publickey");
-            if (conn.password() != null) {
-                session.setPassword(conn.password());
-            }
-            session.setUserInfo(new SessionUserInfo(conn.password(), conn.passphrase()));
-
-            session.connect(properties.getConnectTimeoutMs());
-            session.setServerAliveInterval(30_000);
-            session.setServerAliveCountMax(3);
+            JSch jsch = new JSch();
+            configureIdentity(jsch, conn);
+            session = connectSession(jsch, conn);
 
             ChannelShell channel = (ChannelShell) session.openChannel("shell");
             channel.setPtyType("xterm-256color", cols, rows, cols * 9, rows * 18);
@@ -100,7 +70,81 @@ public class SshClientService {
         }
     }
 
-    /** Runs a short read-only command over a separate exec channel (used by the resource dashboard). */
+    private void configureIdentity(JSch jsch, ConnectionRuntime conn) throws JSchException {
+        if (conn.authType() != AuthType.PRIVATE_KEY) {
+            return;
+        }
+        String keyPath = expandHome(conn.privateKeyPath());
+        if (keyPath == null || keyPath.isBlank() || !Files.isRegularFile(Paths.get(keyPath))) {
+            throw ApiException.badRequest("SSH_KEY_NOT_FOUND", "私钥文件不存在或应用无权读取：" + keyPath);
+        }
+        try {
+            if (conn.passphrase() != null && !conn.passphrase().isEmpty()) {
+                jsch.addIdentity(keyPath, conn.passphrase());
+            } else {
+                jsch.addIdentity(keyPath);
+            }
+        } catch (JSchException ex) {
+            throw ApiException.badRequest("SSH_KEY_INVALID",
+                    "无法加载私钥文件：" + keyPath + "。请检查文件格式或私钥口令。");
+        }
+    }
+
+    private Session connectSession(JSch jsch, ConnectionRuntime conn) throws JSchException {
+        jsch.setHostKeyRepository(new KnownHostsRepository(
+                properties.getDataDir().resolve("known_hosts"), conn.hostKeyPolicy()));
+        Session session = createSession(jsch, conn);
+        try {
+            session.connect(properties.getConnectTimeoutMs());
+        } catch (JSchException firstFailure) {
+            if (!SshAlgorithmCompatibility.isLegacyRsaHostKeyFailure(firstFailure)) {
+                throw firstFailure;
+            }
+            session.disconnect();
+            session = createSession(jsch, conn);
+            SshAlgorithmCompatibility.enableLegacyRsaHostKey(session);
+            session.connect(properties.getConnectTimeoutMs());
+        }
+        session.setServerAliveInterval(30_000);
+        session.setServerAliveCountMax(3);
+        return session;
+    }
+
+    private Session createSession(JSch jsch, ConnectionRuntime conn) throws JSchException {
+        Session session = jsch.getSession(conn.username(), conn.host(), conn.port());
+        session.setConfig("StrictHostKeyChecking", "yes");
+        session.setConfig("HashKnownHosts", "no");
+        session.setConfig("PreferredAuthentications",
+                conn.authType() == AuthType.PASSWORD ? "password,keyboard-interactive" : "publickey");
+        if (conn.password() != null) {
+            session.setPassword(conn.password());
+        }
+        session.setUserInfo(new SessionUserInfo(conn.password(), conn.passphrase()));
+        return session;
+    }
+
+    /** Opens a short-lived transport for one AI command on the same target. */
+    public ExecResult exec(ConnectionRuntime conn, String command, int timeoutSeconds) {
+        Path knownHostsFile = properties.getDataDir().resolve("known_hosts");
+        Session session = null;
+        try {
+            JSch jsch = new JSch();
+            configureIdentity(jsch, conn);
+            session = connectSession(jsch, conn);
+            return exec(session, command, timeoutSeconds);
+        } catch (Exception ex) {
+            if (ex instanceof ApiException api) {
+                throw api;
+            }
+            throw mapConnectError(conn, ex, knownHostsFile);
+        } finally {
+            if (session != null) {
+                session.disconnect();
+            }
+        }
+    }
+
+    /** Runs a command over an exec channel on an already connected SSH transport. */
     public ExecResult exec(Session session, String command, int timeoutSeconds) {
         if (session == null || !session.isConnected()) {
             throw ApiException.conflict("SSH_SESSION_CLOSED", "SSH 会话已断开，无法执行命令。");

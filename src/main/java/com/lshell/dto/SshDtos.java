@@ -26,5 +26,11 @@ public final class SshDtos {
             boolean truncated,
             long durationMs
     ) {
+        /** Network devices and some SSH servers close exec channels without an exit status. */
+        public static final int EXIT_CODE_UNKNOWN = -1;
+
+        public boolean exitCodeKnown() {
+            return exitCode != EXIT_CODE_UNKNOWN;
+        }
     }
 }

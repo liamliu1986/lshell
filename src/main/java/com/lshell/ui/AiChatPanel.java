@@ -859,7 +859,7 @@ public class AiChatPanel extends JPanel {
         executingTool = true;
         workspace.recordCommand(sessionId, pending.call.command());
         pending.card.setExecuting();
-        // Bring the shell tab to the front so the live execution is visible.
+        // Keep the target terminal visible; command output is shown in the AI card.
         workspace.revealSession(sessionId);
         updateInputState();
         SwingWorker<ExecResult, Void> worker = new SwingWorker<>() {
@@ -877,12 +877,14 @@ public class AiChatPanel extends JPanel {
                 pending.done = true;
                 try {
                     ExecResult result = get();
-                    boolean failed = result.exitCode() != 0 || result.timedOut();
+                    boolean failed = (result.exitCodeKnown() && result.exitCode() != 0) || result.timedOut();
                     String badge;
                     if (result.timedOut()) {
                         badge = "执行超时 · " + result.durationMs() + " ms";
                     } else if (failed) {
                         badge = "执行失败 · exit " + result.exitCode() + " · " + result.durationMs() + " ms";
+                    } else if (!result.exitCodeKnown()) {
+                        badge = "已结束 · 退出码未知 · " + result.durationMs() + " ms";
                     } else {
                         badge = "已执行 · exit 0 · " + result.durationMs() + " ms";
                     }
@@ -946,7 +948,8 @@ public class AiChatPanel extends JPanel {
 
     private String historyText(ExecResult result) {
         StringBuilder sb = new StringBuilder();
-        sb.append("exit code: ").append(result.exitCode()).append('\n');
+        sb.append(result.exitCodeKnown() ? "exit code: " + result.exitCode() : "exit code: unknown")
+                .append('\n');
         if (result.timedOut()) {
             sb.append("timed out: true\n");
         }

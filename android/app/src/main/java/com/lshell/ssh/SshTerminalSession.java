@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 public class SshTerminalSession {
 
     private final String id;
+    private final ConnectionRuntime connectionRuntime;
     private final String connectionId;
     private final String name;
     private final String host;
@@ -56,6 +57,7 @@ public class SshTerminalSession {
                               int cols, int rows, Consumer<String> outputConsumer, Runnable closeListener,
                               Consumer<SshTerminalSession> onTerminated) throws IOException {
         this.id = id;
+        this.connectionRuntime = conn;
         this.connectionId = conn.id();
         this.name = conn.name();
         this.host = conn.host();
@@ -79,6 +81,14 @@ public class SshTerminalSession {
 
     public String id() {
         return id;
+    }
+
+    public String connectionId() {
+        return connectionId;
+    }
+
+    public ConnectionRuntime connectionRuntime() {
+        return connectionRuntime;
     }
 
     public Session sshSession() {

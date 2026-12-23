@@ -2,7 +2,8 @@
 
 const assert = require('node:assert/strict');
 const {
-    buildAiMarkdown, findHistoryToolContent, toolCallOccurrence, toolResultCopyText
+    buildAiMarkdown, findHistoryToolContent, toolCallOccurrence, toolResultCopyText,
+    exitCodeKnown, historyTextFromResult, toolStatusMarkdown
 } = require('../app/src/main/assets/www/app.js');
 
 function call(id, command, sessionId, connectionId) {
@@ -104,4 +105,19 @@ function copyFor(entries, history, ei, ti = 0) {
     assert.equal(findHistoryToolContent(history, 'same', entry, c), 'zero');
 }
 
-console.log('Android history matching regression tests passed (5 groups).');
+// Network devices may close an exec channel without an exit status (-1).
+{
+    const unknown = { exitCode: -1, output: 'display version output', timedOut: false, durationMs: 25 };
+    assert.equal(exitCodeKnown(unknown), false);
+    assert.equal(exitCodeKnown({ exitCode: 0 }), true);
+    assert.equal(historyTextFromResult(unknown),
+        'exit code: unknown\ndisplay version output');
+    const tool = { status: 'done', result: unknown };
+    assert.match(toolStatusMarkdown(tool), /已结束，退出码未知/);
+    assert.doesNotMatch(toolStatusMarkdown(tool), /执行失败/);
+    assert.match(toolStatusMarkdown({
+        status: 'done', result: { ...unknown, exitCode: 2 }
+    }), /执行失败；exit 2/);
+}
+
+console.log('Android history matching regression tests passed (6 groups).');
