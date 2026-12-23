@@ -45,6 +45,8 @@ import com.lshell.dto.SshDtos.ExecResult;
 import com.lshell.model.AiProtocol;
 import com.lshell.model.AuthType;
 import com.lshell.model.HostKeyPolicy;
+import com.lshell.security.CommandRiskAnalyzer;
+import com.lshell.security.CommandRiskAnalyzer.Assessment;
 import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
 import com.lshell.service.ConnectionTransferService;
@@ -171,6 +173,29 @@ public class NativeBridge {
                 sendResult(requestId, false, null, errorNode("INTERNAL", "操作失败：" + msg));
             }
         });
+    }
+
+    /** Pure local analysis; deliberately synchronous so card rendering cannot race AI responses. */
+    @JavascriptInterface
+    public String assessCommandRisk(String command) {
+        try {
+            Assessment assessment = CommandRiskAnalyzer.assess(command);
+            ObjectNode node = mapper.createObjectNode();
+            node.put("level", assessment.level().name());
+            node.put("label", assessment.level().label());
+            node.put("requiresExtraConfirmation", assessment.requiresExtraConfirmation());
+            node.put("compound", assessment.compound());
+            ArrayNode reasons = node.putArray("reasons");
+            assessment.reasons().forEach(reasons::add);
+            ArrayNode rules = node.putArray("matchedRules");
+            assessment.matchedRules().forEach(rules::add);
+            return wireMapper.writeValueAsString(node);
+        } catch (Exception ex) {
+            return "{\"level\":\"L2\",\"label\":\"未知操作\","
+                    + "\"reasons\":[\"本地风险分析不可用，按未知操作处理\"],"
+                    + "\"matchedRules\":[\"ANALYZER_ERROR\"],\"requiresExtraConfirmation\":false,"
+                    + "\"compound\":false}";
+        }
     }
 
     @JavascriptInterface

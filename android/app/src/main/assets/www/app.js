@@ -182,6 +182,13 @@ function openModal(html, onMount) {
 
 function confirmDialog(title, message, okText, danger) {
     return new Promise(resolve => {
+        let settled = false;
+        const done = v => {
+            if (settled) return;
+            settled = true;
+            closeModal();
+            resolve(v);
+        };
         openModal(
             '<div class="modal-head"><div class="modal-title">' + esc(title) + '</div>' +
             '<button class="icon-btn" data-modal-close>✕</button></div>' +
@@ -189,9 +196,16 @@ function confirmDialog(title, message, okText, danger) {
             '<div class="modal-foot"><button class="btn" id="cf-cancel">取消</button>' +
             '<button class="btn ' + (danger ? 'danger' : 'primary') + '" id="cf-ok">' + esc(okText || '确定') + '</button></div>'
         );
-        const done = v => { closeModal(); resolve(v); };
         $('#cf-cancel').addEventListener('click', () => done(false));
         $('#cf-ok').addEventListener('click', () => done(true));
+        const root = $('#modal-root');
+        root.querySelectorAll('[data-modal-close]').forEach(button => {
+            button.addEventListener('click', () => done(false));
+        });
+        const backdrop = root.querySelector('.modal-backdrop');
+        backdrop.addEventListener('click', e => {
+            if (e.target === backdrop) done(false);
+        });
     });
 }
 
@@ -2251,6 +2265,43 @@ function aiEmptyHtml() {
         '</div>';
 }
 
+function unknownCommandRisk() {
+    return {
+        level: 'L2', label: '需确认的未知操作',
+        reasons: ['风险分析不可用，按未知操作处理'],
+        matchedRules: ['ANALYZER_UNAVAILABLE'], requiresExtraConfirmation: false
+    };
+}
+
+function assessCommandRisk(command) {
+    try {
+        if (!window.LshellNative || !window.LshellNative.assessCommandRisk) {
+            return unknownCommandRisk();
+        }
+        const raw = window.LshellNative.assessCommandRisk(command);
+        const risk = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!risk || !/^L[0-4]$/.test(risk.level || '')) return unknownCommandRisk();
+        return {
+            level: risk.level,
+            label: risk.label || risk.level,
+            reasons: Array.isArray(risk.reasons) ? risk.reasons.slice(0, 3) : [],
+            matchedRules: Array.isArray(risk.matchedRules) ? risk.matchedRules : [],
+            requiresExtraConfirmation: risk.level === 'L4' || risk.requiresExtraConfirmation === true
+        };
+    } catch (e) {
+        return unknownCommandRisk();
+    }
+}
+
+function toolRiskHtml(tool) {
+    const risk = tool.risk || unknownCommandRisk();
+    const reasons = (risk.reasons || []).slice(0, 3);
+    return '<div class="tool-risk risk-' + esc((risk.level || 'L2').toLowerCase()) + '">' +
+        '<div class="tool-risk-title">风险 ' + esc(risk.level) + ' · ' + esc(risk.label) + '</div>' +
+        reasons.map(reason => '<div>• ' + esc(reason) + '</div>').join('') +
+        '<div class="tool-risk-note">仅作本地辅助判断；每条命令仍需你明确批准，不会自动执行。</div></div>';
+}
+
 function toolCardHtml(entry, ti) {
     const tool = entry.tools[ti];
     const c = tool.call;
@@ -2306,6 +2357,7 @@ function toolCardHtml(entry, ti) {
         (entry.target ? '<div class="tool-target">目标：' + esc(entry.target) + '</div>' : '') +
         '<div class="tool-copy-row">' + copyCommand + copyExplanation + '</div>' +
         '<div class="tool-cmd">$ ' + esc(c.command) + '</div>' +
+        toolRiskHtml(tool) +
         (c.explanation ? '<div class="tool-explain">' + esc(c.explanation) + '</div>' : '') +
         actions + resultHtml + '</div>';
 }
@@ -2620,7 +2672,7 @@ function requestAi(preferredSessionId) {
         const entry = {
             type: 'assistant', content, model: (resp && resp.model) || '', target: targetLabel,
             sessionId, connectionId: target.connectionId,
-            tools: calls.map(c => ({ call: c, status: 'pending' }))
+            tools: calls.map(c => ({ call: c, status: 'pending', risk: assessCommandRisk(c.command) }))
         };
         ai.entries.push(entry);
         if (calls.length) {
@@ -2649,12 +2701,23 @@ function historyTextFromResult(r) {
     return s;
 }
 
-function executeTool(entry, ti) {
+async function executeTool(entry, ti) {
     if (ai.executingTool || ai.requestInFlight) return;
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
     const sessionId = entry.sessionId || ai.pendingSession;
-    // Close the AI sheet so the user can watch the command execute live in the terminal.
+    const risk = tool.risk || assessCommandRisk(tool.call.command);
+    tool.risk = risk;
+    if (risk.requiresExtraConfirmation || risk.level === 'L4') {
+        const approved = await confirmDialog('确认执行高风险命令',
+            '该命令被判定为 ' + risk.level + '「' + risk.label + '」。\n\n'
+                + (risk.reasons || []).join('；')
+                + '\n\n目标：' + (entry.target || '原目标会话')
+                + '\n\n这是额外确认，不是执行授权。请核对完整命令；只有继续确认后才会执行。',
+            '我已核对，仍要执行', true);
+        if (!approved || tool.status !== 'pending') return;
+    }
+    // Return to the bound target terminal; captured output remains in the AI card.
     closePanels();
     if (!liveSessionId() || liveSessionId() !== sessionId) {
         tool.status = 'done';
@@ -3506,6 +3569,9 @@ if (typeof module !== 'undefined' && module.exports) {
         exitCodeKnown,
         historyTextFromResult,
         toolStatusMarkdown,
+        assessCommandRisk,
+        unknownCommandRisk,
+        toolRiskHtml,
         appendAiRuleTemplate,
         aiMentionAcceptsKey
     };

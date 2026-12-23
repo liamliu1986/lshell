@@ -12,6 +12,9 @@ import com.lshell.dto.AiDtos.ToolCallDto;
 import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.dto.ProviderDtos.RoutingDto;
 import com.lshell.dto.SshDtos.ExecResult;
+import com.lshell.security.CommandRiskAnalyzer;
+import com.lshell.security.CommandRiskAnalyzer.Assessment;
+import com.lshell.security.CommandRiskAnalyzer.Level;
 import com.lshell.ui.TerminalWorkspace.AiTarget;
 import com.lshell.ui.Widgets.CardPanel;
 
@@ -843,6 +846,11 @@ public class AiChatPanel extends JPanel {
         if (pending.done || executingTool || requestInFlight) {
             return;
         }
+        if (pending.risk.requiresExtraConfirmation() && !ConfirmDialog.show(this,
+                "确认执行高风险命令", riskConfirmationMessage(pending),
+                "我已核对，仍要执行", true)) {
+            return;
+        }
         long gen = generation;
         String sessionId = pending.sessionId;
         if (!workspace.hasSession(sessionId)) {
@@ -1223,6 +1231,22 @@ public class AiChatPanel extends JPanel {
         later.start();
     }
 
+    private static Color riskColor(Level level) {
+        return switch (level) {
+            case L0, L1 -> Theme.AMBER;
+            case L2 -> Theme.ORANGE;
+            case L3, L4 -> Theme.RED;
+        };
+    }
+
+    private static String riskConfirmationMessage(PendingTool pending) {
+        return "该命令被判定为 " + pending.risk.level().name() + "「"
+                + pending.risk.level().label() + "」。\n\n"
+                + pending.risk.summary()
+                + "\n\n目标：" + pending.targetName
+                + "\n\n这是额外确认，不是执行授权。请核对上方完整命令；只有继续确认后才会执行。";
+    }
+
     private static String friendlyError(Throwable ex) {
         Throwable current = ex;
         if (current instanceof ExecutionException && current.getCause() != null) {
@@ -1297,6 +1321,7 @@ public class AiChatPanel extends JPanel {
         final String sessionId;
         final String connectionId;
         final String targetName;
+        final Assessment risk;
         ToolCardView card;
         boolean done;
         String resultContent = "";
@@ -1308,6 +1333,7 @@ public class AiChatPanel extends JPanel {
             this.sessionId = sessionId;
             this.connectionId = connectionId;
             this.targetName = targetName;
+            this.risk = CommandRiskAnalyzer.assess(call.command());
         }
     }
 
@@ -1350,6 +1376,18 @@ public class AiChatPanel extends JPanel {
             JComponent cmdText = scrollableText(cmd, Theme.mono(12.5f), Theme.TEXT, 36, 8);
             cmdCard.add(cmdText, BorderLayout.CENTER);
             inner.add(fullWidth(cmdCard, 0, 7));
+
+            Color riskColor = riskColor(pending.risk.level());
+            String riskText = "风险 " + pending.risk.level().name() + " · "
+                    + pending.risk.level().label() + "\n"
+                    + String.join("\n", pending.risk.reasons().stream().limit(3)
+                    .map(reason -> "• " + reason).toList())
+                    + "\n仅作本地辅助判断；每条命令仍需你明确批准，不会自动执行。";
+            JTextArea riskArea = Widgets.wrapped(riskText, Theme.ui(11.5f), riskColor, 42, 7);
+            riskArea.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(Theme.alpha(riskColor, 65), 1, true),
+                    BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+            inner.add(fullWidth(riskArea, 0, 7));
 
             // Explanation
             String explanation = pending.call.explanation();

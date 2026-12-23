@@ -217,6 +217,11 @@ a { color: var(--accent); }
 .tool-badge.rejected { color: var(--text-muted); background: #1a2438; }
 .tool-copy-row { display: flex; justify-content: flex-end; gap: 6px; margin: 0 0 5px; }
 .tool-cmd { background: #080e1a; border: 1px solid #1a2b44; border-radius: 9px; padding: 8px 10px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.tool-risk { margin-top: 7px; padding: 6px 8px; border: 1px solid rgba(251, 191, 36, .35); border-radius: 8px; color: var(--amber); background: rgba(251, 191, 36, .07); font-size: 11px; line-height: 1.55; }
+.tool-risk.risk-l2 { color: #fb923c; border-color: rgba(251, 146, 60, .4); background: rgba(251, 146, 60, .08); }
+.tool-risk.risk-l3, .tool-risk.risk-l4 { color: var(--red); border-color: rgba(248, 113, 113, .42); background: rgba(248, 113, 113, .08); }
+.tool-risk-title { font-weight: 700; margin-bottom: 2px; }
+.tool-risk-note { color: var(--text-muted); margin-top: 3px; }
 .tool-explain { color: var(--text-soft); font-size: 12.5px; line-height: 1.55; margin-top: 7px; }
 .tool-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
 .tool-result { margin-top: 8px; background: #080e1a; border: 1px solid #1a2b44; border-radius: 9px; padding: 8px 10px; }
