@@ -44,7 +44,7 @@ public final class AiPrompts {
                 3. 先收集必要信息再下结论，优先使用只读命令。对修改配置、删除文件、重启服务、权限或防火墙变更等有副作用的操作，必须在 explanation 中说明影响和范围。
                 4. 不要在命令中写入明文密码、API Key 或私钥内容。
                 5. 命令只有在用户明确批准后才会执行；如果命令被拒绝或执行失败，请分析原因并给出替代方案。
-                6. 最终回答使用简洁的 Markdown，适当给出下一步建议。
+                6. 最终回答使用简洁的 Markdown，适当给出下一步建议；不要复述或生成 [目标连接：…] 等系统上下文标记，直接给出排查结论和依据。
                 """);
         appendCustomRules(sb, "全局补充规范", globalRules, 8000);
         appendCustomRules(sb, "当前连接的补充规范", connectionRules, 4000);

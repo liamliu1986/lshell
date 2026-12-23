@@ -23,11 +23,15 @@ import com.lshell.dto.SshDtos.SessionInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AiService {
 
     private static final int MAX_HISTORY_CHARS = 300_000;
     private static final int CHAT_MAX_TOKENS = 2048;
+    private static final Pattern LEADING_TARGET_MARKER =
+            Pattern.compile("\\[目标连接：[^\\r\\n\\[\\]]{1,500}]");
     private static final int COMPLETION_MAX_TOKENS = 800;
 
     private final AppStore store;
@@ -58,14 +62,21 @@ public class AiService {
                 providers.globalPrompt(), connectionRules);
         AiChatResult result = clients.forProtocol(route.runtime().protocol())
                 .chat(route.runtime(), route.model(), systemPrompt, turns, true, CHAT_MAX_TOKENS, 0.2);
+        String content = result.content() == null ? "" : removeLeadingTargetMarkers(result.content());
         List<ToolCallDto> toolCalls = result.toolCalls().stream()
                 .map(tc -> new ToolCallDto(tc.id(),
                         tc.name() == null || tc.name().isBlank() ? "run_command" : tc.name(),
                         tc.command() == null ? "" : tc.command(),
                         tc.explanation() == null ? "" : tc.explanation()))
                 .toList();
+        boolean hasExecutableCommand = toolCalls.stream()
+                .anyMatch(tc -> tc.command() != null && !tc.command().isBlank());
+        if (content.isBlank() && !hasExecutableCommand) {
+            throw ApiException.badGateway("AI_EMPTY_RESPONSE",
+                    "模型未给出有效回复（可能只返回了重复的目标标记）。请重试，或开始新的对话。");
+        }
         return new ChatResponse(
-                result.content() == null ? "" : result.content(),
+                content,
                 toolCalls,
                 result.model() == null || result.model().isBlank() ? route.model() : result.model(),
                 new Usage(result.inputTokens(), result.outputTokens())
@@ -171,12 +182,15 @@ public class AiService {
                 .toList();
     }
 
-    private List<ChatTurn> convertTurns(List<ChatTurnDto> messages) {
+    static List<ChatTurn> convertTurns(List<ChatTurnDto> messages) {
         List<ChatTurn> turns = new ArrayList<>();
         long totalChars = 0;
         for (ChatTurnDto dto : messages) {
             String role = dto.role() == null ? "" : dto.role().trim().toLowerCase(Locale.ROOT);
-            String content = withTarget(dto.content() == null ? "" : dto.content(), dto.target());
+            String content = dto.content() == null ? "" : dto.content();
+            if ("assistant".equals(role)) {
+                content = removeLeadingTargetMarkers(content);
+            }
             totalChars += content.length();
             if (totalChars > MAX_HISTORY_CHARS) {
                 throw ApiException.badRequest("AI_HISTORY_TOO_LONG", "对话上下文过长，请开始新的对话。");
@@ -214,16 +228,40 @@ public class AiService {
         return turns;
     }
 
-    /** Keeps the shared timeline unambiguous when several connections are used in one chat. */
-    private static String withTarget(String content, String target) {
-        if (target == null || target.isBlank()) {
+    /**
+     * Older turns were sent with a target prefix on every message. Some models echoed
+     * that metadata until the reply consisted only of repeated markers. Remove those
+     * prefixes from assistant content without touching user/tool content or text that
+     * appears after the actual answer has started.
+     */
+    static String removeLeadingTargetMarkers(String content) {
+        if (content == null || !content.startsWith("[目标连接：")) {
             return content;
         }
-        String safe = target.replaceAll("[\\r\\n\\[\\]]", " ").trim();
-        if (safe.isBlank()) {
-            return content;
+        Matcher matcher = LEADING_TARGET_MARKER.matcher(content);
+        int position = 0;
+        int answerStart = 0;
+        boolean found = false;
+        while (matcher.find(position) && matcher.start() == position) {
+            found = true;
+            answerStart = matcher.end();
+            if (answerStart + 1 < content.length()
+                    && content.charAt(answerStart) == '\r' && content.charAt(answerStart + 1) == '\n') {
+                answerStart += 2;
+            } else if (answerStart < content.length() && content.charAt(answerStart) == '\n') {
+                answerStart++;
+            }
+            position = answerStart;
+            while (position < content.length() && isTargetSeparator(content.charAt(position))) {
+                position++;
+            }
+            answerStart = position;
         }
-        return "[目标连接：" + safe + "]\n" + content;
+        return found ? content.substring(answerStart) : content;
+    }
+
+    private static boolean isTargetSeparator(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     }
 
     private record RouteRef(String providerId, String model) {

@@ -12,12 +12,16 @@ import com.lshell.dto.ProviderDtos.ProviderRequest;
 import com.lshell.dto.ProviderDtos.RouteDto;
 import com.lshell.dto.ProviderDtos.RoutingRequest;
 import com.lshell.dto.ProviderDtos.ProviderDto;
+import com.lshell.dto.ProviderDtos.ProviderRuntime;
 import com.lshell.model.AiProtocol;
 import com.lshell.model.AuthType;
+import com.lshell.model.AiChatResult;
+import com.lshell.model.ChatTurn;
 import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
 import com.lshell.service.ProviderService;
 import com.lshell.ssh.SshClientService;
+import com.lshell.dto.SshDtos.SessionInfo;
 import com.lshell.ssh.TerminalSessionManager;
 import com.lshell.store.AppStore;
 import com.sun.net.httpserver.HttpServer;
@@ -148,6 +152,98 @@ class AiServiceTest {
                 "user", "旧消息", null, null, null, null);
         assertEquals(List.of(legacy), AiService.historyForSession(List.of(legacy), "s-a"));
         assertEquals(List.of(a), AiService.historyForSession(List.of(a, legacy), "s-a"));
+    }
+
+    @Test
+    void targetMetadataIsNotPrefixedToEveryTurnSentToTheModel() {
+        String target = "ceph-01 · root@172.17.173.51:22";
+        var user = com.lshell.dto.AiDtos.ChatTurnDto.user(
+                "帮我排查集群问题", target, "s-a", "c-a");
+        var assistant = com.lshell.dto.AiDtos.ChatTurnDto.assistant(
+                "我先检查集群状态", null, target, "s-a", "c-a");
+        var tool = com.lshell.dto.AiDtos.ChatTurnDto.tool(
+                "call-1", "run_command", "exit code: 0\nHEALTH_WARN", false,
+                target, "s-a", "c-a");
+
+        List<ChatTurn> turns = AiService.convertTurns(List.of(user, assistant, tool));
+
+        assertEquals(List.of("帮我排查集群问题", "我先检查集群状态",
+                "exit code: 0\nHEALTH_WARN"), turns.stream().map(ChatTurn::content).toList());
+        assertEquals("call-1", turns.get(2).toolCallId());
+    }
+
+    @Test
+    void leadingTargetMarkersAreRemovedOnlyFromAssistantEchoes() {
+        String marker = "[目标连接：ceph-01 · root@172.17.173.51:22]";
+        assertEquals("集群当前为 HEALTH_WARN", AiService.removeLeadingTargetMarkers(
+                marker + "\n" + marker + "\r\n \n\t" + "集群当前为 HEALTH_WARN"));
+        assertEquals("", AiService.removeLeadingTargetMarkers(marker + "\n" + marker + "\n"));
+
+        assertEquals("只出现一次的正文", AiService.removeLeadingTargetMarkers(
+                marker + "\n只出现一次的正文"));
+        String inAnswer = "排查结论\n" + marker + "\n这是正文中的文本";
+        assertEquals(inAnswer, AiService.removeLeadingTargetMarkers(inAnswer));
+        assertNull(AiService.removeLeadingTargetMarkers(null));
+    }
+
+    @Test
+    void chatSanitizesProviderEchoesAndRejectsAResponseContainingOnlyMarkers(@TempDir Path dir) {
+        AppProperties props = new AppProperties();
+        props.setDataDir(dir);
+        ObjectMapper mapper = AppStore.createMapper();
+        AppStore store = new AppStore(props, mapper);
+        SecretCipher cipher = new SecretCipher(props);
+        AtomicReference<List<ChatTurn>> sentTurns = new AtomicReference<>();
+        AtomicReference<String> reply = new AtomicReference<>();
+        AiProviderClient client = new AiProviderClient() {
+            @Override
+            public AiProtocol protocol() {
+                return AiProtocol.OPENAI;
+            }
+
+            @Override
+            public AiChatResult chat(ProviderRuntime provider, String model, String systemPrompt,
+                                     List<ChatTurn> turns, boolean useTools, int maxTokens, double temperature) {
+                sentTurns.set(List.copyOf(turns));
+                return new AiChatResult(reply.get(), List.of(), "mock", 0, 0);
+            }
+
+            @Override
+            public List<String> listModels(ProviderRuntime provider) {
+                return List.of("m1");
+            }
+        };
+        AiClientRegistry clients = new AiClientRegistry(List.of(client));
+        ProviderService providers = new ProviderService(store, cipher, clients);
+        TerminalSessionManager sessions = new TerminalSessionManager(null, null, props) {
+            @Override
+            public SessionInfo sessionInfo(String sessionId) {
+                return new SessionInfo(sessionId, "c-a", "ceph-01", "172.17.173.51", 22, "root", "connected");
+            }
+        };
+        AiService ai = new AiService(store, providers, clients, sessions);
+        ProviderDto provider = providers.create(new ProviderRequest(
+                "mock", AiProtocol.OPENAI, "http://127.0.0.1:1/v1", null, List.of("m1"), "m1"));
+        providers.updateRouting(new RoutingRequest(
+                new RouteDto(provider.id(), "m1"), new RouteDto("", "")));
+
+        String target = "ceph-01 · root@172.17.173.51:22";
+        var request = new com.lshell.dto.AiDtos.ChatRequest("s-a", "c-a", "ceph-01", List.of(
+                com.lshell.dto.AiDtos.ChatTurnDto.user("排查 Ceph", target, "s-a", "c-a"),
+                com.lshell.dto.AiDtos.ChatTurnDto.assistant("[目标连接：" + target + "]\n我先检查状态",
+                        null, target, "s-a", "c-a"),
+                com.lshell.dto.AiDtos.ChatTurnDto.tool("call-1", "run_command", "HEALTH_WARN",
+                        false, target, "s-a", "c-a")), null);
+
+        reply.set("[目标连接：" + target + "]\n[目标连接：" + target + "]\n集群为 HEALTH_WARN");
+        assertEquals("集群为 HEALTH_WARN", ai.chat(request).content());
+        assertEquals(List.of("排查 Ceph", "我先检查状态", "HEALTH_WARN"),
+                sentTurns.get().stream().map(ChatTurn::content).toList());
+
+        reply.set("[目标连接：" + target + "]\n[目标连接：" + target + "]\n");
+        ApiException error = assertThrows(ApiException.class, () -> ai.chat(request));
+        assertEquals("AI_EMPTY_RESPONSE", error.getCode());
+        assertTrue(error.getMessage().contains("请重试"));
     }
 
     @Test

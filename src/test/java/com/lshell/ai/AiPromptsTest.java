@@ -47,5 +47,6 @@ class AiPromptsTest {
         String prompt = AiPrompts.chatSystem(SESSION, null);
         assertFalse(prompt.contains("<custom_rules>"));
         assertTrue(prompt.contains("你是 Lshell 的 AI 运维助手"));
+        assertTrue(prompt.contains("不要复述或生成 [目标连接：…] 等系统上下文标记"));
     }
 }
