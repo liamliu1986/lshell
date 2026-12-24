@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 public class SshClientService {
@@ -126,13 +127,17 @@ public class SshClientService {
      * shell, so reusing the terminal transport is not universally reliable.
      */
     public ExecResult exec(ConnectionRuntime conn, String command, int timeoutSeconds) {
+        return exec(conn, command, timeoutSeconds, null);
+    }
+
+    public ExecResult exec(ConnectionRuntime conn, String command, int timeoutSeconds, ExecListener listener) {
         Path knownHostsFile = properties.getDataDir().resolve("known_hosts");
         Session session = null;
         try {
             JSch jsch = new JSch();
             configureIdentity(jsch, conn);
             session = connectSession(jsch, conn);
-            return exec(session, command, timeoutSeconds);
+            return exec(session, command, timeoutSeconds, listener);
         } catch (Exception ex) {
             if (ex instanceof ApiException api) {
                 throw api;
@@ -146,6 +151,10 @@ public class SshClientService {
     }
 
     public ExecResult exec(Session session, String command, int timeoutSeconds) {
+        return exec(session, command, timeoutSeconds, null);
+    }
+
+    public ExecResult exec(Session session, String command, int timeoutSeconds, ExecListener listener) {
         if (session == null || !session.isConnected()) {
             throw ApiException.conflict("SSH_SESSION_CLOSED", "SSH 会话已断开，无法执行命令。");
         }
@@ -154,9 +163,15 @@ public class SshClientService {
         int maxChars = properties.getExecMaxOutputChars();
         ChannelExec channel = null;
         try {
+            if (listener != null) {
+                listener.onStart(command);
+            }
+            LiveMirror mirror = listener == null ? null : new LiveMirror(listener);
             channel = (ChannelExec) session.openChannel("exec");
-            BoundedOutputStream stdout = new BoundedOutputStream(maxBytes);
-            BoundedOutputStream stderr = new BoundedOutputStream(maxBytes);
+            BoundedOutputStream stdout = new BoundedOutputStream(maxBytes, false,
+                    mirror == null ? null : mirror::chunk);
+            BoundedOutputStream stderr = new BoundedOutputStream(maxBytes, true,
+                    mirror == null ? null : mirror::chunk);
             channel.setCommand(command);
             channel.setInputStream(null);
             channel.setOutputStream(stdout);
@@ -174,6 +189,8 @@ public class SshClientService {
                 Thread.sleep(25);
             }
 
+            stdout.finish();
+            stderr.finish();
             boolean truncated = stdout.truncated() || stderr.truncated();
             int exitCode = timedOut ? -1 : channel.getExitStatus();
             String outText = normalize(stdout.asString());
@@ -191,7 +208,11 @@ public class SshClientService {
                 combined = combined.substring(0, maxChars) + "\n…[输出过长，已截断]";
             }
             long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
-            return new ExecResult(exitCode, combined, timedOut, truncated, elapsedMs);
+            ExecResult result = new ExecResult(exitCode, combined, timedOut, truncated, elapsedMs);
+            if (listener != null) {
+                listener.onFinish(result);
+            }
+            return result;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw ApiException.badGateway("SSH_EXEC_INTERRUPTED", "命令执行被中断。");
@@ -354,32 +375,87 @@ public class SshClientService {
         }
     }
 
+    private static final class LiveMirror {
+        private static final int MAX_CHARS = 20_000;
+
+        private final ExecListener listener;
+        private int chars;
+        private boolean truncationNotified;
+
+        private LiveMirror(ExecListener listener) {
+            this.listener = listener;
+        }
+
+        private synchronized void chunk(String text, boolean stderr) {
+            if (text == null || text.isEmpty() || truncationNotified) {
+                return;
+            }
+            int remaining = MAX_CHARS - chars;
+            if (remaining <= 0) {
+                notifyTruncated();
+                return;
+            }
+            if (text.length() <= remaining) {
+                chars += text.length();
+                listener.onOutput(text, stderr);
+            } else {
+                listener.onOutput(text.substring(0, remaining), stderr);
+                chars = MAX_CHARS;
+                notifyTruncated();
+            }
+        }
+
+        private void notifyTruncated() {
+            truncationNotified = true;
+            listener.onOutput("\n…[Console 镜像输出过长，后续内容仅在 AI 结果中保留]\n", true);
+        }
+    }
+
     private static final class BoundedOutputStream extends OutputStream {
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private final Utf8Chunks utf8 = new Utf8Chunks();
         private final int limit;
+        private final BiConsumer<String, Boolean> chunkConsumer;
+        private final boolean stderr;
         private boolean truncated;
 
-        private BoundedOutputStream(int limit) {
+        private BoundedOutputStream(int limit, boolean stderr, BiConsumer<String, Boolean> chunkConsumer) {
             this.limit = Math.max(1024, limit);
+            this.stderr = stderr;
+            this.chunkConsumer = chunkConsumer;
         }
 
         @Override
         public synchronized void write(int b) {
-            if (buffer.size() < limit) {
-                buffer.write(b);
-            } else {
-                truncated = true;
-            }
+            write(new byte[]{(byte) b}, 0, 1);
         }
 
         @Override
         public synchronized void write(byte[] b, int off, int len) {
+            if (len <= 0) {
+                return;
+            }
             int remaining = limit - buffer.size();
             if (remaining > 0) {
                 buffer.write(b, off, Math.min(len, remaining));
             }
             if (len > remaining) {
                 truncated = true;
+            }
+            if (chunkConsumer != null) {
+                String chunk = utf8.decode(b, off, len, false);
+                if (!chunk.isEmpty()) {
+                    chunkConsumer.accept(chunk, stderr);
+                }
+            }
+        }
+
+        private synchronized void finish() {
+            if (chunkConsumer != null) {
+                String chunk = utf8.decode(new byte[0], 0, 0, true);
+                if (!chunk.isEmpty()) {
+                    chunkConsumer.accept(chunk, stderr);
+                }
             }
         }
 

@@ -16,8 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * Owns live interactive SSH sessions inside the desktop process. Each session
  * is attached to one JediTerm tab by the UI. Approved AI commands open a
  * short-lived exec connection to the same target via
- * {@link #exec(String, String, Integer)}, avoiding shell-specific wrappers and
- * device limits on additional channels beside an interactive shell.
+ * {@link #exec(String, String, Integer, ExecListener)}, avoiding shell-specific
+ * wrappers and device limits on injecting syntax into an interactive shell.
+ * The optional listener mirrors live output into the bound terminal view.
  */
 public class TerminalSessionManager {
 
@@ -58,6 +59,10 @@ public class TerminalSessionManager {
     }
 
     public ExecResult exec(String sessionId, String command, Integer timeoutSeconds) {
+        return exec(sessionId, command, timeoutSeconds, null);
+    }
+
+    public ExecResult exec(String sessionId, String command, Integer timeoutSeconds, ExecListener listener) {
         if (command == null || command.isBlank()) {
             throw ApiException.badRequest("SSH_COMMAND_REQUIRED", "命令不能为空。");
         }
@@ -69,7 +74,7 @@ public class TerminalSessionManager {
         int timeout = timeoutSeconds == null
                 ? properties.getExecDefaultTimeoutSeconds()
                 : Math.max(1, Math.min(300, timeoutSeconds));
-        return sshClient.exec(connection, command, timeout);
+        return sshClient.exec(connection, command, timeout, listener);
     }
 
     public void closeSession(String sessionId) {

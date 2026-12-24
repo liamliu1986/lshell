@@ -12,6 +12,7 @@ import com.lshell.dto.AiDtos.ToolCallDto;
 import com.lshell.dto.ProviderDtos.ProviderDto;
 import com.lshell.dto.ProviderDtos.RoutingDto;
 import com.lshell.dto.SshDtos.ExecResult;
+import com.lshell.ssh.ExecListener;
 import com.lshell.security.CommandRiskAnalyzer;
 import com.lshell.security.CommandRiskAnalyzer.Assessment;
 import com.lshell.security.CommandRiskAnalyzer.Level;
@@ -870,10 +871,32 @@ public class AiChatPanel extends JPanel {
         // Keep the target terminal visible; command output is shown in the AI card.
         workspace.revealSession(sessionId);
         updateInputState();
+        String command = pending.call.command();
+        ExecListener consoleMirror = new ExecListener() {
+            @Override
+            public void onStart(String executedCommand) {
+                workspace.appendAiOutput(sessionId,
+                        "\r\n──── AI 执行 · " + singleLine(executedCommand) + " ────\r\n");
+            }
+
+            @Override
+            public void onOutput(String chunk, boolean stderr) {
+                workspace.appendAiOutput(sessionId, normalizeConsoleNewlines(chunk));
+            }
+
+            @Override
+            public void onFinish(ExecResult result) {
+                String status = result.timedOut()
+                        ? "超时"
+                        : (result.exitCodeKnown() ? "exit " + result.exitCode() : "退出码未知");
+                workspace.appendAiOutput(sessionId,
+                        "\r\n──── AI 执行结束 · " + status + " · " + result.durationMs() + " ms ────\r\n");
+            }
+        };
         SwingWorker<ExecResult, Void> worker = new SwingWorker<>() {
             @Override
             protected ExecResult doInBackground() {
-                return context.sessions.exec(sessionId, pending.call.command(), null);
+                return context.sessions.exec(sessionId, command, null, consoleMirror);
             }
 
             @Override
@@ -906,6 +929,8 @@ public class AiChatPanel extends JPanel {
                     pending.card.setResult(!failed, badge, displayOutput, failed, note, pending.rawOutput);
                 } catch (Exception ex) {
                     String msg = friendlyError(ex);
+                    workspace.appendAiOutput(sessionId,
+                            "\r\n──── AI 执行失败：" + singleLine(msg) + " ────\r\n");
                     pending.resultContent = "执行失败：" + msg;
                     pending.rawOutput = msg;
                     pending.resultError = true;
@@ -952,6 +977,20 @@ public class AiChatPanel extends JPanel {
         }
         updateInputState();
         requestAi(preferredSession);
+    }
+
+    private static String normalizeConsoleNewlines(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return text.replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\r\n");
+    }
+
+    private static String singleLine(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replaceAll("[\\r\\n\\u001B]+", " ").trim();
     }
 
     private String historyText(ExecResult result) {

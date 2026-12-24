@@ -146,6 +146,43 @@ public class TerminalPane extends JPanel {
         focusTerminal();
     }
 
+    /**
+     * Appends output from an independent AI exec channel to this terminal view.
+     * This is display-only: nothing is written to the interactive shell.
+     */
+    public void appendMirroredOutput(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            Terminal terminal = widget.getTerminal();
+            if (terminal != null) {
+                TerminalMirrorText.write(new TerminalMirrorText.Sink() {
+                    @Override
+                    public void text(String value) {
+                        terminal.writeCharacters(value);
+                    }
+
+                    @Override
+                    public void carriageReturn() {
+                        terminal.carriageReturn();
+                    }
+
+                    @Override
+                    public void lineFeed() {
+                        terminal.newLine();
+                    }
+
+                    @Override
+                    public void tab() {
+                        terminal.horizontalTab();
+                    }
+                }, text);
+            }
+            widget.repaint();
+        });
+    }
+
     // ---- Font zoom (Ctrl + mouse wheel) ----------------------------------------------------
 
     private void zoomByWheel(double rotation) {

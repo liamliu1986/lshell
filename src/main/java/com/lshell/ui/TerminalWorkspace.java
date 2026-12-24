@@ -431,6 +431,17 @@ public class TerminalWorkspace extends JPanel {
         return false;
     }
 
+    /** Appends display-only AI exec progress to the terminal bound to the session. */
+    public void appendAiOutput(String sessionId, String text) {
+        if (sessionId == null || text == null || text.isEmpty()) {
+            return;
+        }
+        TerminalTab tab = tabForSession(sessionId);
+        if (tab != null && tab.pane != null) {
+            tab.pane.appendMirroredOutput(text);
+        }
+    }
+
     public void focusActiveTerminal() {
         TerminalTab tab = activeTab();
         if (tab != null) {
