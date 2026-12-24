@@ -137,6 +137,11 @@
 - v0.4.0 / v0.4.1 发版时漏改独立的 `UpdateSupport.CURRENT_VERSION`，导致 Windows 安装包文件版本已更新，侧栏、更新对话框和“已是最新版本”提示仍使用 0.3.2，并会反复提示更新。v0.4.2 将该常量与 Maven、Android `versionName` 同步为 0.4.2，Android `versionCode` 为 17。
 - 新增发版一致性测试，直接核对 `UpdateSupport.CURRENT_VERSION`、`pom.xml` 与 Android `lshellVersion`，避免再次漏改。Android 运行时仍优先读取系统 `PackageManager` 的实际 `versionName`。
 
+**修复新建连接窗口布局（v0.4.3，2026-12-24）**
+
+- 修复新建/编辑连接窗口在部分缩放和窗口高度下右侧“端口”“所属目录”被裁切、双列表单标签与输入框不对齐的问题：改为全局 GridBag 对齐的标签行/输入行，右列使用固定舒适宽度，外层滚动面板正确跟随视口宽度；窗口可缩放并限制在屏幕可用区域内。
+- 为 `MarkdownView.plainText()` 与布局重建加同步，消除组件缩放事件与测试读取并发修改行集合的偶发 `ConcurrentModificationException`。桌面 170 项测试、Windows 安装包、实际对话框截图/边界检查和启动冒烟通过。
+
 ---
 
 ## 阶段二：命令风险分级、审批与审计（v0.4.x）
