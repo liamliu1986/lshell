@@ -20,12 +20,12 @@
         </license>
     </licenses>
 
-    <url>https://github.com/liamliu1986/lshell</url>
+    <url>https://github.com/liamliu1986/scterm</url>
 
     <scm>
-        <connection>scm:git:https://github.com/liamliu1986/lshell.git</connection>
-        <developerConnection>scm:git:git@github.com:liamliu1986/lshell.git</developerConnection>
-        <url>https://github.com/liamliu1986/lshell</url>
+        <connection>scm:git:https://github.com/liamliu1986/scterm.git</connection>
+        <developerConnection>scm:git:git@github.com:liamliu1986/scterm.git</developerConnection>
+        <url>https://github.com/liamliu1986/scterm</url>
     </scm>
 
     <properties>

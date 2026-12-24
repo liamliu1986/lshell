@@ -11,7 +11,7 @@
 ; Keep the historical installation folder for in-place upgrades from 0.4.x.
 #define MyAppDirName "Lshell"
 #define MyAppPublisher "Smartchat Studio"
-#define MyAppURL "https://github.com/liamliu1986/lshell"
+#define MyAppURL "https://github.com/liamliu1986/scterm"
 #define MyAppExeName "Lshell.exe"
 
 [Setup]

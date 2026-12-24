@@ -306,7 +306,7 @@ function openLicense() {
         '第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J）与 JetBrainsMono Nerd Font 字体的许可，' +
         '详见仓库中的 THIRD-PARTY-NOTICES.md。</div>' +
         '<pre class="preview-text" style="max-height:30vh;margin-top:8px">' + esc(LICENSE_TEXT) + '</pre>' +
-        '<div class="form-hint" style="margin-top:8px">项目主页：github.com/liamliu1986/lshell</div>' +
+        '<div class="form-hint" style="margin-top:8px">项目主页：github.com/liamliu1986/scterm</div>' +
         '</div>'
     );
 }

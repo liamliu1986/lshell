@@ -8,7 +8,7 @@ Smartchat Term（简称 **SCterm**，原项目名 Lshell）是一个基于 **Jav
 
 Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHub Releases 下载：
 
-<https://github.com/liamliu1986/lshell/releases/latest>
+<https://github.com/liamliu1986/scterm/releases/latest>
 
 ### 指南与视频教程
 

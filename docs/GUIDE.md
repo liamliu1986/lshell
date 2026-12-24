@@ -4,8 +4,8 @@ Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 
 
 > 兼容说明：v0.5.0 起用户可见名称改为 Smartchat Term / SCterm；内部包名、`~/.lshell` 数据目录、`LSHELL_*` 环境变量、`com.lshell.android` applicationId、安装 AppId、`Lshell.exe`、`Lshell-Setup-*` / `Lshell-Android-*` 资产名和 `lshell-connections` 导入格式保持不变，以支持覆盖升级和旧数据迁移。
 
-- 项目地址：<https://github.com/liamliu1986/lshell>
-- 下载页面：<https://github.com/liamliu1986/lshell/releases/latest>
+- 项目地址：<https://github.com/liamliu1986/scterm>
+- 下载页面：<https://github.com/liamliu1986/scterm/releases/latest>
 - 演示视频（v0.1.6 新功能，约 49 秒）：`Lshell-v0.1.6-tutorial.mp4`（见 Releases 或 `dist/` 目录）
 - 完整上手指南视频（含模型配置）：`Lshell-v0.1.6-full-guide.mp4`（见 Releases 或 `dist/` 目录）
 
@@ -39,7 +39,7 @@ Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 
 
 ### Windows 桌面端
 
-1. 打开 [Releases](https://github.com/liamliu1986/lshell/releases/latest)，下载 `Lshell-Setup-<版本>.exe`（v0.1.6 为 `Lshell-Setup-0.1.6.exe`）。
+1. 打开 [Releases](https://github.com/liamliu1986/scterm/releases/latest)，下载 `Lshell-Setup-<版本>.exe`（v0.1.6 为 `Lshell-Setup-0.1.6.exe`）。
 2. 双击运行安装向导，按提示完成安装。安装程序按当前用户安装，**不需要管理员权限**，也不需要预装 Java（已内置运行时）。
 3. 从开始菜单或桌面快捷方式启动 **Smartchat Term**（内部可执行文件名仍为 `Lshell.exe`）。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
 4. 卸载：在“设置 → 应用”中卸载，或运行安装目录下的 `unins000.exe`。卸载**不会删除** `~/.lshell` 中的连接与密钥数据。

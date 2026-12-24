@@ -46,7 +46,7 @@ public final class LicenseDialog {
         JTextArea intro = new JTextArea(
                 "Smartchat Term 以 MIT + NO CLAUDE License（MITNC-1.0）开源，欢迎 fork、修改与再分发；分发时请保留本许可声明与版权信息。"
                         + System.lineSeparator()
-                        + "项目主页：https://github.com/liamliu1986/lshell");
+                        + "项目主页：https://github.com/liamliu1986/scterm");
         intro.setEditable(false);
         intro.setOpaque(false);
         intro.setFont(Theme.ui(12));
