@@ -88,6 +88,7 @@ public class MainFrame extends JFrame {
         toolDock = new BottomToolDock();
         toolDock.addTool("dashboard", "资源看板", Icons.of("activity", 14, Theme.TEXT_MUTED), dashboardPanel);
         toolDock.addTool("files", "文件管理", Icons.of("folder", 14, Theme.TEXT_MUTED), filePanel);
+        dashboardPanel.setCollapsedSummaryListener(summary -> toolDock.setCollapsedSummary("dashboard", summary));
         toolDock.setActiveTool("dashboard");
         toolDock.setOnToolActivated(tool -> updateDockToolState());
         toolDock.setOnCollapsedChanged(this::updateDockToolState);
@@ -420,9 +421,10 @@ public class MainFrame extends JFrame {
 
     private void updateDockToolState() {
         String tool = toolDock.getActiveTool();
-        boolean active = toolDock.isVisible() && !toolDock.isCollapsed();
-        dashboardPanel.setActive(active && "dashboard".equals(tool));
-        filePanel.setActive(active && "files".equals(tool));
+        boolean dockVisible = toolDock.isVisible();
+        boolean expanded = dockVisible && !toolDock.isCollapsed();
+        dashboardPanel.setActive(dockVisible && "dashboard".equals(tool));
+        filePanel.setActive(expanded && "files".equals(tool));
     }
 
     private void onActiveSessionChanged() {

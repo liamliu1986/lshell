@@ -5,6 +5,7 @@ import javax.swing.ButtonGroup;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import java.awt.BorderLayout;
@@ -33,6 +34,8 @@ final class BottomToolDock extends JPanel {
     private final JPanel tabsPanel = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 4, 0));
     private final ButtonGroup tabGroup = new ButtonGroup();
     private final Map<String, JToggleButton> tabs = new LinkedHashMap<>();
+    private final Map<String, String> collapsedSummaries = new LinkedHashMap<>();
+    private final JLabel summaryLabel = Widgets.label("", 12f, Theme.TEXT_SOFT);
     private final JButton collapseButton;
     private final JComponent resizeHandle;
 
@@ -55,6 +58,8 @@ final class BottomToolDock extends JPanel {
         header.setBackground(Theme.BG_PANEL);
         header.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
         header.add(tabsPanel, BorderLayout.WEST);
+        summaryLabel.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 14));
+        header.add(summaryLabel, BorderLayout.CENTER);
 
         collapseButton = Widgets.iconButton(Icons.of("chevron-down", 15, Theme.TEXT_MUTED), "最小化底部工具");
         collapseButton.addActionListener(e -> setCollapsed(!collapsed));
@@ -133,6 +138,18 @@ final class BottomToolDock extends JPanel {
         return activeTool;
     }
 
+    void setCollapsedSummary(String tool, String summary) {
+        if (tool == null || !tabs.containsKey(tool)) {
+            return;
+        }
+        if (summary == null || summary.isBlank()) {
+            collapsedSummaries.remove(tool);
+        } else {
+            collapsedSummaries.put(tool, summary);
+        }
+        updateSummaryLabel();
+    }
+
     void setCollapsed(boolean collapsed) {
         if (this.collapsed == collapsed) {
             updateCollapseButton();
@@ -144,6 +161,7 @@ final class BottomToolDock extends JPanel {
         setPreferredSize(new Dimension(getWidth() > 0 ? getWidth() : 900,
                 collapsed ? 43 : expandedHeight));
         updateCollapseButton();
+        updateSummaryLabel();
         revalidate();
         repaint();
         if (collapsedChangedListener != null) {
@@ -153,6 +171,10 @@ final class BottomToolDock extends JPanel {
 
     boolean isCollapsed() {
         return collapsed;
+    }
+
+    JLabel getSummaryLabelForTest() {
+        return summaryLabel;
     }
 
     void setOnToolActivated(Consumer<String> listener) {
@@ -174,9 +196,18 @@ final class BottomToolDock extends JPanel {
             tab.setSelected(true);
         }
         contentLayout.show(contentPanel, key);
+        updateSummaryLabel();
         if (changed && notify && toolActivatedListener != null) {
             toolActivatedListener.accept(key);
         }
+    }
+
+    private void updateSummaryLabel() {
+        String summary = collapsed ? collapsedSummaries.get(activeTool) : null;
+        boolean visible = collapsed && summary != null && !summary.isBlank();
+        summaryLabel.setText(visible ? summary : "");
+        summaryLabel.setToolTipText(visible ? summary : null);
+        summaryLabel.setVisible(visible);
     }
 
     private void updateCollapseButton() {

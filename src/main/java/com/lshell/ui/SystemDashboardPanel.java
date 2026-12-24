@@ -26,6 +26,7 @@ import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.RenderingHints;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Live system resource dashboard for the active SSH session: CPU, memory,
@@ -45,6 +46,8 @@ public class SystemDashboardPanel extends JPanel {
     private boolean active;
     private boolean busy;
     private boolean hasData;
+    private SystemMetrics latestMetrics;
+    private Consumer<String> collapsedSummaryListener;
 
     private final JLabel connectionLabel = Widgets.label("未连接", 12, Theme.TEXT_MUTED);
     private final JLabel statusLabel = Widgets.label("等待采集…", 11.5f, Theme.TEXT_FAINT);
@@ -160,6 +163,10 @@ public class SystemDashboardPanel extends JPanel {
                 poll();
             }
         }
+    }
+
+    void setCollapsedSummaryListener(Consumer<String> listener) {
+        this.collapsedSummaryListener = listener;
     }
 
     /** Enables/disables polling when the dashboard view is shown or hidden. */
@@ -293,6 +300,7 @@ public class SystemDashboardPanel extends JPanel {
     }
 
     private void clearValues() {
+        latestMetrics = null;
         cpuValue.setText("--");
         cpuSub.setText("负载 --");
         cpuMeter.setFraction(0);
@@ -309,9 +317,11 @@ public class SystemDashboardPanel extends JPanel {
         mountsList.removeAll();
         mountsList.revalidate();
         mountsList.repaint();
+        emitCollapsedSummary();
     }
 
     private void render(SystemMetrics m) {
+        latestMetrics = m;
         cpuValue.setText(String.format("%.1f%%", m.cpuPercent()));
         cpuMeter.setFraction(m.cpuPercent() / 100.0);
         cpuSub.setText(String.format("负载（1/5/15 分钟）：%.2f / %.2f / %.2f", m.load1(), m.load5(), m.load15()));
@@ -353,6 +363,25 @@ public class SystemDashboardPanel extends JPanel {
         }
         mountsList.revalidate();
         mountsList.repaint();
+        emitCollapsedSummary();
+    }
+
+    private void emitCollapsedSummary() {
+        if (collapsedSummaryListener == null) {
+            return;
+        }
+        collapsedSummaryListener.accept(collapsedSummary(latestMetrics));
+    }
+
+    static String collapsedSummary(SystemMetrics metrics) {
+        if (metrics == null) {
+            return "CPU 使用率 -- · 内存使用率 -- · 网络流量 下行 -- · 上行 --";
+        }
+        return String.format(java.util.Locale.ROOT,
+                "CPU 使用率 %.1f%% · 内存使用率 %.1f%% · 网络流量 下行 %s/s · 上行 %s/s",
+                metrics.cpuPercent(), metrics.memPercent(),
+                SystemMetricsCollector.formatBytes(metrics.netRxBytesPerSec()),
+                SystemMetricsCollector.formatBytes(metrics.netTxBytesPerSec()));
     }
 
     private JComponent buildMountRow(DiskMount mount) {
