@@ -86,7 +86,7 @@ public class AiChatPanel extends JPanel {
     private final JLabel hintLabel;
     private final JButton targetButton;
     private final JPopupMenu targetMenu = new JPopupMenu();
-    private final JPopupMenu mentionPopup = new JPopupMenu();
+    private MentionPopupWindow mentionPopup;
     private final DefaultListModel<AiTarget> mentionModel = new DefaultListModel<>();
     private final JList<AiTarget> mentionList = new JList<>(mentionModel);
     private final JScrollPane mentionScroll;
@@ -211,7 +211,7 @@ public class AiChatPanel extends JPanel {
             }
         });
         installSendBinding(input, this::submitInput);
-        installMentionBindings(input, mentionPopup::isVisible, this::handleMentionKey);
+        installMentionBindings(input, this::isMentionPopupVisible, this::handleMentionKey);
         inputCard.add(input, BorderLayout.CENTER);
 
         JPanel inputBottom = Widgets.transparent(new BorderLayout());
@@ -273,6 +273,7 @@ public class AiChatPanel extends JPanel {
         add(inputArea, BorderLayout.SOUTH);
 
         mentionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        mentionList.setFocusable(false);
         mentionList.setFont(Theme.ui(12.5f));
         mentionList.setFixedCellHeight(34);
         mentionList.setCellRenderer(new DefaultListCellRenderer() {
@@ -297,8 +298,6 @@ public class AiChatPanel extends JPanel {
         });
         mentionScroll = Widgets.scroll(mentionList);
         mentionScroll.setPreferredSize(new Dimension(330, Math.min(190, 36 * Math.max(1, mentionModel.size()) + 8)));
-        mentionPopup.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-        mentionPopup.add(mentionScroll);
 
         refreshModel();
         updateInputState();
@@ -517,6 +516,21 @@ public class AiChatPanel extends JPanel {
         }
     }
 
+    private void ensureMentionPopup() {
+        if (mentionPopup != null) {
+            return;
+        }
+        JPanel container = Widgets.card(Theme.BG_PANEL, Theme.BORDER_STRONG, 10);
+        container.setLayout(new BorderLayout());
+        container.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        container.add(mentionScroll, BorderLayout.CENTER);
+        mentionPopup = new MentionPopupWindow(input, container, this::hideMentionPopup);
+    }
+
+    private boolean isMentionPopupVisible() {
+        return mentionPopup != null && mentionPopup.isVisible();
+    }
+
     private void updateMentionPopup() {
         if (updatingMention) {
             return;
@@ -576,13 +590,14 @@ public class AiChatPanel extends JPanel {
         mentionList.setSelectedIndex(0);
         mentionList.ensureIndexIsVisible(0);
         mentionScroll.setPreferredSize(new Dimension(350, Math.min(190, 36 * matches.size() + 10)));
-        mentionPopup.pack();
-        if (!mentionPopup.isVisible()) {
+        boolean wasVisible = isMentionPopupVisible();
+        if (!wasVisible) {
             input.setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
                     java.util.Collections.emptySet());
             hintLabel.setText("↑↓ 选择 · Enter/Tab 确认 · Esc 取消");
-            mentionPopup.show(input, 6, -mentionPopup.getPreferredSize().height - 4);
         }
+        ensureMentionPopup();
+        mentionPopup.showBelowAnchor();
     }
 
     private boolean handleMentionKey(int keyCode, int modifiersEx) {
@@ -644,7 +659,7 @@ public class AiChatPanel extends JPanel {
 
     private void hideMentionPopup() {
         mentionStart = -1;
-        if (mentionPopup != null && mentionPopup.isVisible()) {
+        if (isMentionPopupVisible()) {
             mentionPopup.setVisible(false);
             input.setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null);
             if (hintLabel != null) {
