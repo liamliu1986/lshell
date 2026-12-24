@@ -34,7 +34,7 @@ public final class ChatTranscript {
             }
         }
 
-        StringBuilder md = new StringBuilder("# Lshell AI 对话记录\n\n");
+        StringBuilder md = new StringBuilder("# Smartchat Term AI 对话记录\n\n");
         Set<ChatTurnDto> renderedResults = Collections.newSetFromMap(new IdentityHashMap<>());
         for (ChatTurnDto turn : turns) {
             if (turn == null || "tool".equals(turn.role())) {

@@ -58,7 +58,7 @@ public final class ConnectionTransferDialog {
         form.setOpaque(false);
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
 
-        JLabel title = Widgets.boldLabel("导出为 Lshell 导出文件", 15, Theme.TEXT);
+        JLabel title = Widgets.boldLabel("导出为 Smartchat Term 导出文件", 15, Theme.TEXT);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
         form.add(title);
         form.add(Box.createVerticalStrut(8));
@@ -139,7 +139,7 @@ public final class ConnectionTransferDialog {
             }
             JFileChooser chooser = new JFileChooser();
             chooser.setDialogTitle("保存连接导出文件");
-            chooser.setFileFilter(new FileNameExtensionFilter("Lshell 连接导出文件 (*.json)", "json"));
+            chooser.setFileFilter(new FileNameExtensionFilter("Smartchat Term 连接导出文件 (*.json)", "json"));
             chooser.setSelectedFile(new File(System.getProperty("user.home"),
                     ConnectionTransferService.suggestedFileName()));
             if (chooser.showSaveDialog(dialog) != JFileChooser.APPROVE_OPTION) {

@@ -34,7 +34,7 @@ public class SessionKeepAliveService extends Service {
         }
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
         builder.setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Lshell")
+                .setContentTitle("Smartchat Term")
                 .setContentText("正在保持 SSH 会话…")
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE);

@@ -76,6 +76,8 @@ $modules = 'java.base,java.desktop,java.logging,java.net.http,java.naming,java.p
 & $jpackage --type app-image `
     --name Lshell `
     --app-version $version `
+    --vendor 'Smartchat Studio' `
+    --description 'Smartchat Term (SCterm) SSH workspace' `
     --input $inputDir `
     --main-jar lshell.jar `
     --main-class com.lshell.LshellApplication `

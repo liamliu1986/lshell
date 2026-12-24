@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-Lshell 自身代码以 **MIT License** 发布（见仓库根目录的 [LICENSE](LICENSE)）。
+Smartchat Term（SCterm，原项目名 Lshell）自身代码以 **MIT + NO CLAUDE License（MITNC-1.0）** 发布（见仓库根目录的 [LICENSE](LICENSE)）；兼容技术标识不代表项目品牌仍为 Lshell。
 本项目在桌面端（Windows 安装包 / 可执行 jar）与 Android 端（APK）中**打包或使用了**下列第三方组件，
 它们各自遵循其原始许可协议；本项目未修改这些第三方组件的源代码。
 
@@ -35,5 +35,5 @@ Lshell 自身代码以 **MIT License** 发布（见仓库根目录的 [LICENSE](
 ## 说明
 
 - 上述第三方组件的完整许可文本会随各自构件一并分发（桌面端构建产物中的 `META-INF/LICENSE*`）。
-- 如果某个第三方组件的许可条款与本项目 MIT 声明产生冲突，以该第三方组件自身的许可条款为准。
-- Lshell 不包含任何按商业许可或订阅制提供的专有 SDK。
+- 如果某个第三方组件的许可条款与本项目 MITNC-1.0 声明中的附加限制产生冲突，第三方组件自身代码仍以其原始许可为准；MITNC-1.0 的附加限制仅适用于本项目自身代码与相应衍生分发。
+- Smartchat Term 不包含任何按商业许可或订阅制提供的专有 SDK。

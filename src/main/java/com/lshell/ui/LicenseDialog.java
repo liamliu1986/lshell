@@ -19,9 +19,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Shows the open-source license of Lshell (MIT) together with the notices of
- * the bundled third-party components. The texts are bundled as resources so
- * they always match the shipped build.
+ * Shows the open-source license of Smartchat Term (MITNC-1.0) together with
+ * the notices of the bundled third-party components. The texts are bundled as
+ * resources so they always match the shipped build.
  */
 public final class LicenseDialog {
 
@@ -36,7 +36,7 @@ public final class LicenseDialog {
         JTabbedPane tabs = new JTabbedPane();
         tabs.setFont(Theme.uiBold(12.5f));
         tabs.setForeground(Theme.TEXT);
-        tabs.addTab("Lshell 开源许可 (MIT)", buildTextPane(readResource("/license/LICENSE.txt")));
+        tabs.addTab("Smartchat Term 开源许可 (MITNC-1.0)", buildTextPane(readResource("/license/LICENSE.txt")));
         tabs.addTab("第三方组件与字体许可", buildTextPane(readResource("/license/THIRD-PARTY-NOTICES.md")));
 
         JPanel root = new JPanel(new BorderLayout());
@@ -44,7 +44,7 @@ public final class LicenseDialog {
         root.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
 
         JTextArea intro = new JTextArea(
-                "Lshell 以 MIT License 开源，欢迎 fork、修改与再分发；分发时请保留本许可声明与版权信息。"
+                "Smartchat Term 以 MIT + NO CLAUDE License（MITNC-1.0）开源，欢迎 fork、修改与再分发；分发时请保留本许可声明与版权信息。"
                         + System.lineSeparator()
                         + "项目主页：https://github.com/liamliu1986/lshell");
         intro.setEditable(false);

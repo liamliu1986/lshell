@@ -1,6 +1,8 @@
-# Lshell
+# Smartchat Term（SCterm）
 
-Lshell 是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工作台，集成了 SSH 连接管理、交互式终端、AI 助手（命令审批后执行）以及终端命令智能补全。所有数据与凭据都保存在本机，不依赖后端服务或浏览器。
+Smartchat Term（简称 **SCterm**，原项目名 Lshell）是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工作台，集成了 SSH 连接管理、交互式终端、AI 助手（命令审批后执行）以及终端命令智能补全。所有数据与凭据都保存在本机，不依赖后端服务或浏览器。
+
+> 兼容说明：v0.5.0 起用户可见品牌改为 **Smartchat Term / SCterm**；为保证 0.4.x 可覆盖升级、更新器与已有数据不受影响，代码包名 `com.lshell`、Android `applicationId`、数据目录 `~/.lshell`、环境变量 `LSHELL_*`、安装 AppId、可执行文件名 `Lshell.exe` 以及 Release 资产命名 `Lshell-Setup-*` / `Lshell-Android-*` 暂时保持不变。
 
 ## 下载安装
 
@@ -35,7 +37,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
   - 全局时间线按连接隔离模型上下文：每次请求只携带目标会话的终端摘录、最近命令及对应主机的历史消息。
   - 回复、消息、命令、解释和执行结果均可选择或一键复制；代码块可单独复制。支持复制整段对话及导出 Markdown，导出按会话与工具调用 ID 和发生顺序关联目标、命令及实际接收结果；远端截断会明确标记。
   - 支持全局补充提示词（最多 8000 字）和连接级 AI 规则（最多 4000 字），内置生产 / 测试环境模板；规则随连接导出。清空即可恢复默认，自定义提示词不能绕过风险检查与人工审批。
-  - AI 只能提出待执行命令（`run_command`），**必须由用户点击“执行”批准后才会运行**，也可以点击“拒绝”把拒绝结果反馈给 AI。
+  - AI 只能提出待执行命令（`run_command`），**必须由用户点击“执行”批准后才会运行**，也可以点击“拒绝”把拒绝结果反馈给 AI；“取消”只终止本地等待审批/等待响应，不向 AI 反馈拒绝结果。
   - 批准后的命令通过目标 SSH 会话的独立非交互执行通道运行，自动捕获命令输出与退出码回传给 AI 继续分析；`cd`、`export` 不跨命令保留。
   - 桌面端提供命令审计日志：自动记录目标、完整命令、风险原因、审批方式、执行状态、退出码、耗时和输出长度，可按连接、时间、风险、状态和关键词筛选并导出 Markdown 或 JSON；远程输出正文不会额外写入审计文件。Android 审批流也会写入同一格式的本地 JSONL，移动端浏览页后续提供。
 - **终端内 AI 补全**：取消底部独立命令输入框，直接在交互式终端中输入命令。停止输入 3 秒或按 `Ctrl+Tab` 时调用补全模型，在终端内生成最多 10 个有序候选预测，每个候选附带一句简短中文说明（解释该命令的大概意义或效果），方便快速选择；可用鼠标点击或 `↑` / `↓` + `Enter`（或数字键 `1`–`0`）选择，选中后只会把补全内容填入当前终端输入行，不会自动执行，仍需你确认后按 `Enter`。适用于桌面端与 Android 端（Android 可点击候选项填入）。
@@ -80,10 +82,10 @@ java -jar target/lshell.jar
 .\installer\build-installer.ps1
 ```
 
-脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（`build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
+脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（内部目录仍为 `build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.4.9.exe
+dist\Lshell-Setup-0.5.0.exe
 ```
 
 安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
@@ -113,7 +115,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 
 - SSH 连接管理、known_hosts 校验、密码 / 私钥认证（API Key 与密码同样使用 AES-256-GCM 加密保存在应用私有目录）；
 - 交互式终端（xterm.js）；
-- AI 助手：OpenAI 兼容接口 / Anthropic API、多供应商与路由设置、“测试连接 / 获取模型”、`@连接名`/目标按钮选择已连接会话、跨重连保留目标提示、命令卡片“拒绝 / 执行”审批；支持长按选择、复制代码 / 命令 / 实际接收结果、导出 Markdown，以及全局和连接级补充提示词；点击执行后自动收起 AI 面板，命令通过原会话的独立执行通道运行；
+- AI 助手：OpenAI 兼容接口 / Anthropic API、多供应商与路由设置、“测试连接 / 获取模型”、`@连接名`/目标按钮选择已连接会话、跨重连保留目标提示、命令卡片“拒绝 / 取消 / 执行”审批；等待 AI 响应或等待批准时，输入框右侧按钮可作为停止入口取消本地等待；支持长按选择、复制代码 / 命令 / 实际接收结果、导出 Markdown，以及全局和连接级补充提示词；点击执行后自动收起 AI 面板，命令通过原会话的独立执行通道运行；
 - 终端内 AI 补全：直接在终端输入命令，停顿 3 秒或连接外接键盘按 `Ctrl+Tab` 生成最多 10 个候选预测，每个候选同时展示补全后的命令和简短中文说明；点击候选项（或方向键 + `Enter` / 数字键）只会填入当前输入行，不会自动执行。
 - 终端内置 JetBrainsMono Nerd Font Mono 字体（随 APK 打包在 `assets/www/fonts`），zsh 提示符中的 Powerline 分段与 Nerd 图标可完整显示。
 - 终端字体缩放：桌面端与 Android 端（外接鼠标）均支持在终端中按住 `Ctrl` 滚动鼠标滚轮放大 / 缩小字体，缩放后自动重新计算行列数适配窗口。
@@ -127,7 +129,7 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
 
 ```
-dist\Lshell-Android-0.4.9.apk
+dist\Lshell-Android-0.5.0.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
@@ -137,14 +139,14 @@ dist\Lshell-Android-0.4.9.apk
 ### Windows
 
 1. 双击运行 `Lshell-Setup-x.y.z.exe`，按中文向导完成安装（默认安装到当前用户目录，无需管理员权限）。
-2. 安装完成后可从开始菜单或桌面快捷方式启动 `Lshell`。
+2. 安装完成后可从开始菜单或桌面快捷方式启动 `Smartchat Term`。
 3. 应用启动后会自动检查 GitHub Releases 更新；也可以在左侧栏顶部点击刷新图标手动检查。点击“立即更新”会下载并校验 SHA-256 后启动新版本安装向导，安装完成后重新启动即可。
 4. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
 
 ### Android
 
 1. 将 `Lshell-Android-x.y.z.apk` 传到 Android 手机（Android 8.0 及以上），允许“安装未知来源应用”后安装。
-2. 启动后自动检查 GitHub Releases 更新；也可在“设置”面板底部点击“检查更新”。点击“立即更新”会下载并校验 APK，随后调起系统安装程序；首次更新需在系统设置中允许 Lshell“安装未知应用”，授权返回后会自动继续安装。
+2. 启动后自动检查 GitHub Releases 更新；也可在“设置”面板底部点击“检查更新”。点击“立即更新”会下载并校验 APK，随后调起系统安装程序；首次更新需在系统设置中允许 Smartchat Term“安装未知应用”，授权返回后会自动继续安装。
 3. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
 4. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在应用私有目录，卸载应用即一并清除。
 
@@ -160,22 +162,22 @@ dist\Lshell-Android-0.4.9.apk
 
 ## 开源许可
 
-Lshell 以 **MIT License** 开源发布，完整许可文本见仓库根目录的 [`LICENSE`](LICENSE)：
+Smartchat Term 以 **MIT + NO CLAUDE License（MITNC-1.0）** 开源发布，完整许可文本见仓库根目录的 [`LICENSE`](LICENSE)。该协议在 MIT 基础上增加 MITNC-1.0 第 2 条对 Excluded Party 的限制：
 
 ```
-MIT License
+MIT + NO CLAUDE License (MITNC-1.0)
 
-Copyright (c) 2026 Lshell contributors
+Copyright (c) 2026 Smartchat Studio
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, ... （完整条款见 LICENSE）
 ```
 
-- 欢迎 fork、修改与再分发；分发时请保留版权声明与本许可声明。
+- 欢迎符合许可条件的个人与组织 fork、修改与再分发；分发时请保留版权、许可声明、Flow-Down 条款和 Excluded Party 限制。
 - 项目内置的第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J 等）与 **JetBrainsMono Nerd Font** 字体遵循各自许可，详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - 桌面端左下角与 Android 端「设置」中均可直接查看开源许可与第三方声明。
-- 贡献代码即表示同意以相同的 MIT 许可协议贡献。
+- 贡献代码即表示同意以相同的 MITNC-1.0 许可协议贡献。
 
 ## 使用说明
 
@@ -184,7 +186,7 @@ in the Software without restriction, ... （完整条款见 LICENSE）
    - Ollama（OpenAI 兼容）：`Base URL` 填 `http://<host>:11434/v1`，API Key 留空，点击“获取模型”；
    - DeepSeek / OpenAI / Anthropic 等按对应协议填写 Base URL 与 API Key。
    - 然后在“路由设置”中选择对话模型与命令补全模型并保存。
-3. **AI 助手对话与审批**：右侧 AI 面板在存在已连接的终端会话后可用，可用 `@连接名` 指定目标。发送需求后，AI 会给出带目标标识的命令卡片；点击“执行”后命令通过原会话的独立执行通道运行，结果回传 AI 继续总结；点击“拒绝”则不会执行该命令并告知 AI。
+3. **AI 助手对话与审批**：右侧 AI 面板在存在已连接的终端会话后可用，可用 `@连接名` 指定目标。发送需求后，AI 会给出带目标标识的命令卡片；点击“执行”后命令通过原会话的独立执行通道运行，结果回传 AI 继续总结；点击“拒绝”则不会执行该命令并把拒绝结果回传 AI；点击“取消”或等待态停止按钮只结束本地等待，不会自动触发 AI 继续总结。若命令已开始远程执行，当前版本不提供伪造的“远程终止”，需等待执行结束或超时。
 4. **终端内 AI 补全**：直接在终端输入命令前缀（例如 `uname -`），停顿 3 秒或按 `Ctrl+Tab`，终端内会浮动显示最多 10 个 AI 预测候选，每个候选包含补全后的命令和一句简短中文说明（该命令的大概意义）；用鼠标点击候选，或按 `↑` / `↓` 选择后按 `Enter`（也可按数字键 `1`–`0`），候选内容只会填入当前终端输入行，不会自动执行；确认无误后按 `Enter` 运行。继续输入或按 `Esc` 可关闭候选列表。
 5. **终端字体缩放**：在终端区域按住 `Ctrl` 并滚动鼠标滚轮，向上滚动放大字体、向下滚动缩小字体（支持 8–32 号）；缩放后终端会自动按新字体重算行列数并适配当前窗口。
 6. **导出 / 导入连接**：点击左侧栏的「导出」按钮可把全部连接与目录保存为 `lshell-connections` v1 JSON 文件；点击「导入」按钮选择该格式的文件即可恢复连接（若文件包含加密的敏感信息，导入时会要求输入导出密码）。

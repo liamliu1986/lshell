@@ -604,7 +604,7 @@ public class NativeBridge {
                         Uri.parse("package:" + activity.getPackageName()));
                 settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 activity.startActivity(settings);
-                emitUpdateNotice("请在系统设置中允许 Lshell 安装未知应用，返回后将自动继续安装");
+                emitUpdateNotice("请在系统设置中允许 Smartchat Term 安装未知应用，返回后将自动继续安装");
             } catch (Exception ex) {
                 emitUpdateError("无法打开“安装未知应用”设置：" + ex.getMessage());
             }
@@ -1172,7 +1172,7 @@ public class NativeBridge {
                 }
                 try {
                     String savedName = exportToDownloadsFolder(bytes, displayName, "text/markdown");
-                    showChatToast("AI 对话已保存到 下载/Lshell/" + savedName);
+                    showChatToast("AI 对话已保存到 下载/Lshell/" + savedName + "（兼容目录名）");
                 } catch (Exception fallbackEx) {
                     Log.w("LshellChat", "Markdown fallback export failed: " + fallbackEx);
                     showChatToast("AI 对话导出失败：无法写入或校验所选文件，请更换保存位置后重试。");

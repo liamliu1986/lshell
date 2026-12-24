@@ -34,9 +34,9 @@ public final class LshellApplication {
         } catch (Throwable t) {
             log.error("Failed to initialise workspace", t);
             JOptionPane.showMessageDialog(null,
-                    "Lshell 启动失败：\n" + rootMessage(t)
+                    "Smartchat Term 启动失败：\n" + rootMessage(t)
                             + "\n\n数据目录：" + System.getProperty("user.home") + "\\.lshell",
-                    "Lshell 启动失败", JOptionPane.ERROR_MESSAGE);
+                    "Smartchat Term 启动失败", JOptionPane.ERROR_MESSAGE);
             System.exit(1);
             return;
         }
@@ -49,7 +49,7 @@ public final class LshellApplication {
             } catch (Throwable t) {
                 log.error("Failed to open main window", t);
                 JOptionPane.showMessageDialog(null, "无法打开主窗口：\n" + rootMessage(t),
-                        "Lshell 启动失败", JOptionPane.ERROR_MESSAGE);
+                        "Smartchat Term 启动失败", JOptionPane.ERROR_MESSAGE);
                 context.shutdown();
                 System.exit(1);
             }

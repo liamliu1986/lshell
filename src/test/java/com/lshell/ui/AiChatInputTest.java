@@ -90,6 +90,17 @@ class AiChatInputTest {
     }
 
     @Test
+    void composerSwitchesToCancelOnlyForCancellableWaits() {
+        assertFalse(AiChatPanel.composerCanCancel(false, false, false));
+        assertTrue(AiChatPanel.composerCanCancel(true, false, false));
+        assertTrue(AiChatPanel.composerCanCancel(false, true, false));
+        assertFalse(AiChatPanel.composerCanCancel(false, true, true));
+
+        assertTrue(AiChatPanel.composerStatusHint(false, true, false, true, false).contains("取消等待"));
+        assertTrue(AiChatPanel.composerStatusHint(false, true, false, false, true).contains("不能从输入框取消"));
+    }
+
+    @Test
     void hiddenMentionPopupFallsBackToOriginalArrowAction() {
         JTextArea input = new JTextArea();
         AtomicInteger fallback = new AtomicInteger();

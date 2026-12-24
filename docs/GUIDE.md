@@ -1,6 +1,8 @@
-# Lshell 完整使用指南（v0.1.6）
+# Smartchat Term（SCterm）完整使用指南
 
-Lshell 是一个本地优先的 SSH 工作台：Windows 桌面端（Java 21 + Swing）与 Android 端（WebView + xterm.js）共享同一套核心能力。所有连接、密码、API Key 与模型配置都只保存在本机，不经过任何中转服务器。
+Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 SSH 工作台：Windows 桌面端（Java 21 + Swing）与 Android 端（WebView + xterm.js）共享同一套核心能力。所有连接、密码、API Key 与模型配置都只保存在本机，不经过任何中转服务器。
+
+> 兼容说明：v0.5.0 起用户可见名称改为 Smartchat Term / SCterm；内部包名、`~/.lshell` 数据目录、`LSHELL_*` 环境变量、`com.lshell.android` applicationId、安装 AppId、`Lshell.exe`、`Lshell-Setup-*` / `Lshell-Android-*` 资产名和 `lshell-connections` 导入格式保持不变，以支持覆盖升级和旧数据迁移。
 
 - 项目地址：<https://github.com/liamliu1986/lshell>
 - 下载页面：<https://github.com/liamliu1986/lshell/releases/latest>
@@ -39,14 +41,14 @@ Lshell 是一个本地优先的 SSH 工作台：Windows 桌面端（Java 21 + Sw
 
 1. 打开 [Releases](https://github.com/liamliu1986/lshell/releases/latest)，下载 `Lshell-Setup-<版本>.exe`（v0.1.6 为 `Lshell-Setup-0.1.6.exe`）。
 2. 双击运行安装向导，按提示完成安装。安装程序按当前用户安装，**不需要管理员权限**，也不需要预装 Java（已内置运行时）。
-3. 从开始菜单或桌面快捷方式启动 `Lshell`。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
+3. 从开始菜单或桌面快捷方式启动 **Smartchat Term**（内部可执行文件名仍为 `Lshell.exe`）。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
 4. 卸载：在“设置 → 应用”中卸载，或运行安装目录下的 `unins000.exe`。卸载**不会删除** `~/.lshell` 中的连接与密钥数据。
 
 ### Android 端
 
 1. 下载 `Lshell-Android-<版本>.apk`（v0.1.6 为 `Lshell-Android-0.1.6.apk`）并传到手机。
 2. 允许“安装未知来源应用”后安装。最低支持 Android 8.0（API 26）。
-3. 启动后自动检查更新，也可以在“设置”面板底部点击“检查更新”。首次在线更新需要按提示允许 Lshell“安装未知应用”。
+3. 启动后自动检查更新，也可以在“设置”面板底部点击“检查更新”。首次在线更新需要按提示允许 Smartchat Term“安装未知应用”。
 
 ### 命令行运行（开发/便携）
 
@@ -106,7 +108,7 @@ Android 端布局类似：顶部为连接与设置入口，中间为终端/资�
 
 ### 连接导出 / 导入（固定格式）
 
-Lshell 的连接迁移统一使用 **自己的导出格式** `lshell-connections` v1（JSON），不再提供 `~/.ssh/config` 或 FinalShell 的直接导入入口。
+Smartchat Term 的连接迁移统一使用 **自己的导出格式** `lshell-connections` v1（JSON；内部格式 ID 保留旧名以兼容旧文件），不再提供 `~/.ssh/config` 或 FinalShell 的直接导入入口。
 
 左侧栏有两个按钮：
 
@@ -162,7 +164,7 @@ Lshell 的连接迁移统一使用 **自己的导出格式** `lshell-connections
 
 ## 5. AI 模型配置（重点）
 
-AI 助手与命令补全都需要先配置一个模型供应商。Lshell 支持两类接口协议：
+AI 助手与命令补全都需要先配置一个模型供应商。SCterm 支持两类接口协议：
 
 - **OpenAI 兼容接口**：`/chat/completions`，适用于 OpenAI、DeepSeek、Ollama、OpenRouter、通义千问 DashScope、智谱 GLM、Moonshot Kimi 以及大多数自建网关。
 - **Anthropic Messages API**：`/messages`，适用于 Anthropic Claude 及兼容网关。
@@ -228,7 +230,7 @@ Ollama 侧注意事项：
 
 - 确保 Ollama 已启动并已 `ollama pull <模型名>`。
 - 要让手机或局域网其他设备访问，请让 Ollama 监听所有网卡：设置环境变量 `OLLAMA_HOST=0.0.0.0:11434` 后重启 Ollama，并在防火墙放行 TCP `11434`。
-- Lshell 的桌面端与 Android 端均允许 HTTP 明文请求（Android 已开启 `usesCleartextTraffic`），便于连接局域网 Ollama。
+- Smartchat Term 的桌面端与 Android 端均允许 HTTP 明文请求（Android 已开启 `usesCleartextTraffic`），便于连接局域网 Ollama。
 - 如果 Ollama 在远程 Linux 服务器上，把 Base URL 换成 `http://<服务器 IP>:11434/v1` 即可。
 
 #### DeepSeek 深度求索
@@ -341,7 +343,9 @@ Android 端的配置逻辑与桌面端一致：
    - 风险分为 L0 普通只读、L1 敏感只读、L2 需确认的写入或未知操作、L3 高风险变更、L4 破坏性风险。分析器会检查提权、多行/复合命令、命令替换、远程脚本管道、重定向及常见删除/服务/权限/防火墙/集群变更；无法可靠识别的命令按 L2 或更高处理。启发式判断可能漏判或误判，命中原因仅供人工核对，不代表命令一定安全或一定危险。
    - L4 命令（例如格式化、关键目录递归删除）点击 **执行** 后还会出现额外确认；取消二次确认不会执行命令，也不会拒绝整条审批记录。
    - 点击 **执行**：桌面端会切到该命令所属终端，并使用建连时的同一目标配置建立临时 SSH 执行连接，通过独立的非交互 `exec` 通道运行，完成后自动断开。该方式不向交互终端注入 Linux 标记，也不依赖当前 Shell 是否空闲；`cd`、`export` 等不会保留到下一条 AI 命令，建议在命令内使用绝对路径或显式工作目录。部分交换机不返回退出码，此时显示“已结束，退出码未知”，应结合命令输出判断业务结果。
-   - 点击 **拒绝**：不执行该命令，并把拒绝结果告诉 AI。
+   - 点击 **拒绝**：不执行该命令，并把拒绝结果回传给 AI，AI 可继续总结或给出替代方案。
+   - 点击卡片上的 **取消**，或在“等待 AI 响应 / 等待人工审批”时点击输入框右侧红色 ×：只结束本地等待状态，不执行命令，也不会自动发起下一轮 AI 总结。取消记录仍保留在当前会话的工具消息序列中，以保证后续手动提问时上下文结构完整。
+   - 命令一旦进入 **正在执行**，说明独立 SSH exec 通道已经启动。当前版本不会伪造“远程进程已终止”；输入框会提示远程执行结束前不能从输入框取消。默认超时或 SSH 通道结束后会进入完成、失败或超时状态。
 6. AI 不会在未经你点击“执行”的情况下运行任何命令。当前没有“安全只读自动执行”或“本任务允许同类命令”选项，L0 命令也同样需要逐条批准。
 7. 若 AI 给出的命令不可用或你想拒绝，可点击“拒绝”，或直接在终端中自行输入命令；终端内 AI 补全只会填入候选内容，仍需你按 `Enter` 才会执行。
 8. 单条命令默认超时 60 秒（可通过环境变量 `LSHELL_EXEC_TIMEOUT_SECONDS` 调整），超时会终止本次远程命令并把超时结果回传给 AI。
@@ -367,7 +371,7 @@ Android 端的配置逻辑与桌面端一致：
 - `RUNNING`：用户已批准，命令正在执行；
 - `SUCCESS` / `FAILED` / `TIMEOUT`：执行成功、非零退出码失败或超时；
 - `REJECTED`：用户拒绝，命令未执行；
-- `CANCELLED`：命令仍在等待批准时用户开始了新对话，旧审批被取消；
+- `CANCELLED`：命令仍在等待批准时被用户单独取消、整批取消，或因开始新对话而取消，命令未执行；
 - `SESSION_DISCONNECTED` / `EXECUTION_ERROR`：会话断开或本地执行链路异常。
 
 审计日志会保存命令文本本身（这是审计对象）以及连接、会话、工具调用 ID、风险判定、审批方式、退出码、耗时、输出字符数和截断状态；**不会把远程 stdout/stderr 正文额外写入审计文件**，避免日志、密钥或业务输出在另一个明文文件中扩散。需要注意：如果命令本身内联了密码、Token 或 Authorization 请求头，这些内容属于命令文本，仍会按审计需要保留；请优先使用连接配置、环境变量或交互式输入。当前审计查看和导出界面先提供桌面端；Android 端会写入同一格式 JSONL，共享审计服务可供后续移动端浏览页复用。
@@ -436,7 +440,7 @@ Android 端的配置逻辑与桌面端一致：
 
 - 连接密码、私钥口令与供应商 API Key 均以 `enc:v1:<Base64>` 密文形式保存在 `lshell.json` 中，不保存明文。
 - `master.key` 是 32 字节随机主密钥，首次使用时自动生成。**请勿泄露或随意删除**；丢失后已保存的密码与 API Key 将无法解密，需要重新填写。
-- 备份桌面端数据：退出 Lshell 后复制整个 `~/.lshell` 目录即可；恢复时先退出 Lshell，再覆盖回同一目录。
+- 备份桌面端数据：退出 Smartchat Term 后复制整个 `~/.lshell` 目录即可；恢复时先退出 Smartchat Term，再覆盖回同一目录。
 - 更新供应商/连接时密钥字段语义：留空（`null`）保留原值，传入空字符串 `""` 清除，非空字符串替换。
 - 主机密钥策略：默认“首次信任”会自动记录到 `known_hosts`；如服务器重装导致主机密钥变化，会拒绝连接，需要确认安全后手动从 `known_hosts` 中删除旧记录（或用严格校验策略管理）。
 
@@ -450,8 +454,8 @@ Android 端的配置逻辑与桌面端一致：
 **Q2：端口留空可以吗？**
 可以，留空或默认都会使用 `22`。
 
-**Q3：导入时提示“这不是 Lshell 连接导出文件”？**
-导入只支持 Lshell 自己的 `lshell-connections` v1 导出文件。若文件来自其他工具或格式被修改，会直接拒绝导入；请先在源机器上用「导出」重新生成。
+**Q3：导入时提示“这不是 Smartchat Term 连接导出文件”？**
+导入只支持 Smartchat Term 自己的 `lshell-connections` v1 导出文件（格式 ID 沿用旧名）。若文件来自其他工具或格式被修改，会直接拒绝导入；请先在源机器上用「导出」重新生成。
 
 **Q4：导入后连接缺少密码？**
 若导出时没有勾选「包含密码等敏感信息」（或文件未加密保存凭据），导入的密码认证连接会缺少密码，连接前请在连接编辑里补全密码。
@@ -471,20 +475,20 @@ AI 需要当前终端会话作为上下文来给出可执行命令；先连接�
 确认当前标签页处于已连接状态，底部 Dock 已展开并停留在“资源看板”；最小化或切到“文件管理”时会暂停看板轮询，避免后台无效采集。看板绑定当前活动终端标签页，切换标签页会自动切换到对应服务器。若提示采集失败，检查服务器是否提供 `/proc` 与 `df` 命令。
 
 **Q9：Android 端下载的文件在哪里？**
-在系统“文件管理 → 下载 → Lshell”目录，或文件管理器里的 `Download/Lshell`。
+在系统“文件管理 → 下载 → Lshell”目录，或文件管理器里的 `Download/Lshell`。该目录名作为兼容路径保留，避免旧版本导出的文件和脚本失效。
 
 **Q10：想彻底清理本机数据？**
-Windows：退出 Lshell 后删除 `~/.lshell`。Android：在系统设置中清除应用数据或卸载应用。
+Windows：退出 Smartchat Term 后删除 `~/.lshell`。Android：在系统设置中清除应用数据或卸载应用。
 
 ---
 
 ## 12. 开源许可与致谢
 
-- Lshell 以 **MIT License** 开源发布，完整条款见仓库根目录的 [`LICENSE`](../LICENSE)，版权声明为 `Copyright (c) 2026 Lshell contributors`。
-- 分发本软件或其衍生作品时，请保留版权声明与 MIT 许可声明。
+- Smartchat Term 以 **MIT + NO CLAUDE License（MITNC-1.0）** 开源发布，完整条款见仓库根目录的 [`LICENSE`](../LICENSE)，版权声明为 `Copyright (c) 2026 Smartchat Studio`。
+- 分发本软件或其衍生作品时，请保留版权声明、MITNC-1.0 许可声明、NOTICE/FLOW-DOWN 条款以及对 Excluded Party 的限制。
 - 内置第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J 等）以及 **JetBrainsMono Nerd Font** 字体遵循各自许可协议，详见 [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md)。
 - 在桌面端左下角点击 **开源许可**，或在 Android 端「设置」右上角点击 ⓘ，即可在应用内查看许可与第三方声明。
-- 提交 Issue 或 PR 即表示同意以相同的 MIT 许可协议贡献代码。
+- 提交 Issue 或 PR 即表示同意以相同的 MITNC-1.0 许可协议贡献代码。
 
 ---
 

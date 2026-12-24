@@ -111,7 +111,7 @@ public class TerminalWorkspace extends JPanel {
         column.add(mark);
         column.add(Box.createVerticalStrut(22));
 
-        JLabel title = new JLabel("欢迎使用 Lshell");
+        JLabel title = new JLabel("欢迎使用 Smartchat Term");
         title.setFont(Theme.uiBold(26));
         title.setForeground(Theme.TEXT);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -131,7 +131,7 @@ public class TerminalWorkspace extends JPanel {
         JButton newBtn = Widgets.primaryButton("新建连接", Icons.of("plus", 15, new Color(0x04121f)));
         newBtn.addActionListener(e -> onNewConnection.run());
         JButton importBtn = Widgets.secondaryButton("导入连接", Icons.of("download", 15, Theme.TEXT_SOFT));
-        importBtn.setToolTipText("从 Lshell 导出文件导入连接");
+        importBtn.setToolTipText("从 Smartchat Term 导出文件导入连接");
         importBtn.addActionListener(e -> onImportConnections.run());
         actions.add(newBtn);
         actions.add(importBtn);

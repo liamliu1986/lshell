@@ -103,7 +103,7 @@ public class ConnectionSidebar extends JPanel {
         brand.add(mark);
         brand.add(Box.createHorizontalStrut(10));
         JPanel brandText = Widgets.transparent(new BorderLayout(0, 1));
-        JLabel name = Widgets.boldLabel("Lshell", 16, Theme.TEXT);
+        JLabel name = Widgets.boldLabel("Smartchat Term", 16, Theme.TEXT);
         JLabel tag = Widgets.label("SSH 智能工作台", 10.5f, Theme.TEXT_FAINT);
         brandText.add(name, BorderLayout.NORTH);
         brandText.add(tag, BorderLayout.SOUTH);
@@ -173,7 +173,7 @@ public class ConnectionSidebar extends JPanel {
         folderBtn.addActionListener(e -> onCreateFolder.accept(""));
 
         JButton importBtn = new JButton(Icons.of("download", 16, Theme.TEXT_SOFT));
-        importBtn.setToolTipText("从 Lshell 导出文件导入连接");
+        importBtn.setToolTipText("从 Smartchat Term 导出文件导入连接");
         importBtn.setFocusable(false);
         importBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         importBtn.setPreferredSize(new Dimension(36, 36));
@@ -183,7 +183,7 @@ public class ConnectionSidebar extends JPanel {
         importBtn.addActionListener(e -> onImport.run());
 
         JButton exportBtn = new JButton(Icons.of("upload", 16, Theme.TEXT_SOFT));
-        exportBtn.setToolTipText("导出连接（生成 Lshell 导出文件）");
+        exportBtn.setToolTipText("导出连接（生成 Smartchat Term 导出文件）");
         exportBtn.setFocusable(false);
         exportBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         exportBtn.setPreferredSize(new Dimension(36, 36));
@@ -254,7 +254,7 @@ public class ConnectionSidebar extends JPanel {
 
         JPanel metaRow = Widgets.transparent(new BorderLayout());
         JButton licenseLink = Widgets.linkButton("开源许可", Theme.TEXT_MUTED);
-        licenseLink.setToolTipText("查看 MIT 开源许可与第三方组件声明");
+        licenseLink.setToolTipText("查看 MITNC-1.0 开源许可与第三方组件声明");
         licenseLink.addActionListener(e -> onOpenLicense.run());
         metaRow.add(licenseLink, BorderLayout.WEST);
         JLabel versionLabel = Widgets.label("v" + UpdateSupport.CURRENT_VERSION, 11, Theme.TEXT_FAINT);
@@ -426,7 +426,7 @@ public class ConnectionSidebar extends JPanel {
         int[] rendered = {0};
         if (all.isEmpty() && folders.isEmpty()) {
             listColumn.add(buildEmptyState("server", Theme.ACCENT, "还没有连接",
-                    "点击「新建连接」添加服务器，或从 Lshell 导出文件一键导入。"));
+                    "点击「新建连接」添加服务器，或从 Smartchat Term 导出文件一键导入。"));
         } else {
             renderTree("", 0, query, childFolders, directConnections, rendered);
             if (!query.isEmpty() && rendered[0] == 0) {

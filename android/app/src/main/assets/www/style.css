@@ -94,6 +94,8 @@ a { color: var(--accent); }
 .send-btn:disabled { background: #15263a; color: #4a5f7c; }
 .send-btn.small { width: 32px; height: 28px; border-radius: 8px; }
 .send-btn:active:not(:disabled) { background: var(--accent-bright); }
+.send-btn[data-mode="cancel"] { background: #ef4444; color: #fff; }
+.send-btn[data-mode="cancel"]:active:not(:disabled) { background: #f87171; }
 .term-completion { position: absolute; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); max-height: 62%; overflow-y: auto; background: rgba(11, 20, 36, .97); border: 1px solid #2a4660; border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); z-index: 6; padding: 8px; -webkit-overflow-scrolling: touch; }
 .tc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 0 2px; }
 .tc-title { color: var(--accent-bright); font-weight: 700; font-size: 12px; flex-shrink: 0; }

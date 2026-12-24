@@ -61,7 +61,7 @@ class AuditServiceTest {
         String markdown = service.toMarkdown(records);
         String json = service.toJson(records);
 
-        assertTrue(markdown.contains("Lshell 命令审计报告"));
+        assertTrue(markdown.contains("Smartchat Term 命令审计报告"));
         assertTrue(markdown.contains("df -h"));
         assertTrue(markdown.contains("Web\\|生产"));
         assertTrue(markdown.contains("APPROVED_ONCE"));

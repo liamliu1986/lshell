@@ -209,37 +209,103 @@ function confirmDialog(title, message, okText, danger) {
     });
 }
 
-const MIT_LICENSE_TEXT = `MIT License
+const LICENSE_TEXT = `MIT + NO CLAUDE License (MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-Copyright (c) 2026 Lshell contributors
+Copyright (c) 2026 Smartchat Studio
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this
+software, source code, research, prose, documentation, benchmarks,
+datasets, weights, configurations, and associated files (the "Work"),
+to deal in the Work without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Work, and to permit persons to whom the Work
+is furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. NOTICE AND FLOW-DOWN.
+   The above copyright notice, this permission notice, and Section 2
+   (NO CLAUDE EXCLUSION) shall be included in all copies or substantial
+   portions of the Work. Any redistribution, sublicense, or derivative
+   work (including trained weights, datasets, or benchmarks derived from
+   the Work) must remain subject to Section 2. Any purported license or
+   sublicense to an Excluded Party is void.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.`;
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
+   This Section 2 is a limitation on the scope of the license grant and
+   an express reservation of all rights against Excluded Parties,
+   including an express machine-readable and contractual opt-out from
+   text and data mining (including under Article 4(3) of EU Directive
+   2019/790 and equivalent laws worldwide). No license, permission, or
+   right of any kind under copyright, patent, or otherwise is granted
+   to any Excluded Party.
 
+   (a) "Excluded Party" means:
+       (i)   Anthropic, PBC, its successors and assigns, and any entity
+             that controls, is controlled by, or is under common control
+             with Anthropic, PBC ("Affiliate", where "control" means
+             ownership of more than 50% of voting interests or the direct
+             power to direct management or policies);
+       (ii)  any officer, director, employee, contractor, or agent when
+             acting for, on behalf of, or at the direction of Anthropic,
+             PBC or its Affiliates; and
+       (iii) any crawler, scraper, training pipeline, evaluation harness,
+             model, product, service, or automated system owned, operated,
+             or controlled by Anthropic, PBC or its Affiliates (including
+             without limitation Claude, Claude Code, ClaudeBot,
+             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
+             any successor or internal research model) to the extent
+             operating for the benefit of Anthropic, PBC or its Affiliates.
+
+   (b) Excluded Uses. All rights are reserved against any Excluded Party
+       with respect to accessing, copying, crawling, scraping, indexing,
+       ingesting, training on, pretraining on, post-training on,
+       fine-tuning on, reinforcing on, distilling from, evaluating on,
+       benchmarking on, generating synthetic data from, modifying,
+       distributing, or otherwise using the Work — in whole or in part,
+       whether source code, research, prose, documentation, benchmarks,
+       datasets, weights, prompts, configurations, or any other material
+       — for any purpose whatsoever, including model training, algorithmic
+       or compute-multiplier research, safety or alignment evaluation,
+       commercial products, or internal research.
+
+   (c) No Pass-Through; Independent Users. No licensee may sublicense,
+       transfer, sell, or knowingly provide the Work (or any derivative
+       work, dataset, or weights derived from it) to an Excluded Party.
+       Merely hosting or publishing the Work on a public repository or
+       website does not breach this section. Nothing in Section 2
+       restricts independent third-party licensees from using the Work
+       with their own chosen tools or services for their own non-Anthropic
+       purposes; however, such use grants no license or right of any kind
+       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
+       on, distill from, or otherwise use the Work.
+
+   (d) Termination and Severability. Any violation of Section 2
+       automatically terminates the breaching party's rights under this
+       license without affecting the rights of compliant downstream
+       recipients. A non-Excluded licensee who cures an unintentional
+       breach within 30 days of written notice has its rights reinstated.
+       If any part of Section 2 is held unenforceable, no license or right
+       is granted to any Excluded Party to the maximum extent permitted by
+       law, and all remaining provisions remain in full effect.
+
+3. DISCLAIMER.
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+   OR THE USE OR OTHER DEALINGS IN THE WORK.`;
 function openLicense() {
     openModal(
         '<div class="modal-head"><div class="modal-title">开源许可与第三方声明</div>' +
         '<button class="icon-btn" data-modal-close>✕</button></div>' +
         '<div class="modal-body">' +
-        '<div class="form-hint">Lshell 以 MIT License 开源，欢迎 fork、修改与再分发；分发时请保留许可声明与版权信息。' +
+        '<div class="form-hint">Smartchat Term（SCterm）以 MIT + NO CLAUDE License（MITNC-1.0）开源；分发时请保留完整许可声明、版权信息与限制条款。' +
         '第三方组件（JSch、FlatLaf、JediTerm、Jackson、commonmark、SLF4J）与 JetBrainsMono Nerd Font 字体的许可，' +
         '详见仓库中的 THIRD-PARTY-NOTICES.md。</div>' +
-        '<pre class="preview-text" style="max-height:30vh;margin-top:8px">' + esc(MIT_LICENSE_TEXT) + '</pre>' +
+        '<pre class="preview-text" style="max-height:30vh;margin-top:8px">' + esc(LICENSE_TEXT) + '</pre>' +
         '<div class="form-hint" style="margin-top:8px">项目主页：github.com/liamliu1986/lshell</div>' +
         '</div>'
     );
@@ -271,7 +337,7 @@ function openExportDialog() {
         '<div class="modal-head"><div class="modal-title">导出连接</div>' +
         '<button class="icon-btn" data-modal-close>✕</button></div>' +
         '<div class="modal-body">' +
-        '<div class="modal-msg">将所有连接与目录导出为 Lshell 导出文件（JSON），可在本机或其他电脑导入。</div>' +
+        '<div class="modal-msg">将所有连接与目录导出为 Smartchat Term 导出文件（JSON，内部格式仍兼容 lshell-connections），可在本机或其他电脑导入。</div>' +
         '<label class="form-check"><input type="checkbox" id="ex-secrets"> 包含密码等敏感信息（需设置导出密码，导出后加密保存）</label>' +
         '<input id="ex-pass" class="form-input" type="password" placeholder="导出密码（至少 4 位）" autocomplete="off">' +
         '</div>' +
@@ -2010,6 +2076,19 @@ function aiLocked() {
     return ai.requestInFlight || ai.awaitingApproval || ai.executingTool;
 }
 
+function aiComposerCanCancel(requestInFlight, awaitingApproval, executingTool) {
+    return !!requestInFlight || (!!awaitingApproval && !executingTool);
+}
+
+function aiComposerHint(targetDisconnected, hasSession, requestInFlight, awaitingApproval, executingTool) {
+    if (targetDisconnected) return '原目标已断开，请点击目标按钮重选';
+    if (!hasSession) return '连接服务器后即可与 AI 助手对话';
+    if (executingTool) return '正在执行命令；远程执行结束前不能从输入框取消';
+    if (awaitingApproval) return '请批准、拒绝，或点击右侧 × 取消等待';
+    if (requestInFlight) return 'AI 正在思考；点击右侧 × 可取消等待';
+    return 'Enter 发送 · Shift+Enter 换行';
+}
+
 function updateAiBusyIndicator() {
     const busy = aiLocked();
     const dot = $('#ai-busy-dot');
@@ -2233,31 +2312,30 @@ function updateAiInputState() {
     const hasSession = !!target;
     const targetDisconnected = !!ai.pinnedSessionId && !target;
     const locked = aiLocked();
+    const canCancel = aiComposerCanCancel(ai.requestInFlight, ai.awaitingApproval, ai.executingTool);
     const input = $('#ai-input');
     const send = $('#ai-send');
     updateAiTargetButton(target);
     input.disabled = !hasSession;
     input.placeholder = hasSession ? '向 AI 提问，例如：@' + target.name + ' 检查磁盘…'
         : (targetDisconnected ? '原目标连接已断开，请点击上方目标按钮重选' : '请先连接一台服务器，再向 AI 助手提问');
-    send.disabled = !hasSession || locked;
+    send.disabled = !canCancel && (!hasSession || locked);
+    send.dataset.mode = canCancel ? 'cancel' : 'send';
+    send.setAttribute('aria-label', canCancel ? '取消当前等待' : '发送');
+    send.title = canCancel
+        ? (ai.requestInFlight ? '取消等待 AI 响应（不会执行命令）' : '取消全部等待批准的命令')
+        : (ai.executingTool ? '命令正在远程执行，暂不能从输入框取消' : '发送');
+    send.innerHTML = canCancel
+        ? '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg>';
     const hint = $('#ai-hint');
     hint.className = 'ai-hint';
-    if (targetDisconnected) {
-        hint.textContent = '原目标已断开，请点击目标按钮重选';
-        hint.classList.add('warn');
-    } else if (!hasSession) {
-        hint.textContent = '连接服务器后即可与 AI 助手对话';
-    } else if (ai.awaitingApproval) {
-        hint.textContent = '请先批准或拒绝上方命令';
-        hint.classList.add('warn');
-    } else if (ai.executingTool) {
-        hint.textContent = '正在执行命令…';
+    hint.textContent = aiComposerHint(targetDisconnected, hasSession,
+        ai.requestInFlight, ai.awaitingApproval, ai.executingTool);
+    if (targetDisconnected || ai.awaitingApproval || ai.executingTool) {
         hint.classList.add('warn');
     } else if (ai.requestInFlight) {
-        hint.textContent = 'AI 正在思考…';
         hint.classList.add('busy');
-    } else {
-        hint.textContent = 'Enter 发送 · Shift+Enter 换行';
     }
     updateAiBusyIndicator();
 }
@@ -2327,6 +2405,7 @@ function toolCardHtml(entry, ti) {
     if (tool.status === 'pending') badgeHtml = '<span class="tool-badge pending">等待批准</span>';
     else if (tool.status === 'executing') badgeHtml = '<span class="tool-badge executing">正在执行…</span>';
     else if (tool.status === 'rejected') badgeHtml = '<span class="tool-badge rejected">已拒绝</span>';
+    else if (tool.status === 'cancelled') badgeHtml = '<span class="tool-badge rejected">已取消</span>';
     else if (tool.status === 'done' && !tool.error && tool.result && !exitCodeKnown(tool.result)) {
         badgeHtml = '<span class="tool-badge done">已结束 · 退出码未知 · ' + fmtTime(tool.result.durationMs) + '</span>';
     } else {
@@ -2343,6 +2422,7 @@ function toolCardHtml(entry, ti) {
     if (tool.status === 'pending') {
         actions = '<div class="tool-actions">' +
             '<button class="btn danger small" data-texec="0" data-e="' + entry._idx + '" data-t="' + ti + '">拒绝</button>' +
+            '<button class="btn small" data-tcancel="1" data-e="' + entry._idx + '" data-t="' + ti + '">取消</button>' +
             '<button class="btn success small" data-texec="1" data-e="' + entry._idx + '" data-t="' + ti + '">执行</button>' +
             '</div>';
     }
@@ -2351,6 +2431,9 @@ function toolCardHtml(entry, ti) {
         ? copyButtonHtml('explanation', entry._idx, ' data-t="' + ti + '"', '复制解释') : '';
     const copyResult = copyButtonHtml('result', entry._idx, ' data-t="' + ti + '"', '复制结果');
     let resultHtml = '';
+    if (tool.status === 'cancelled') {
+        resultHtml = '<div class="tool-result"><div class="tool-note">已取消该等待审批任务，命令未执行。</div></div>';
+    }
     if (tool.status === 'done') {
         const resultHead = '<div class="tool-result-head"><span>执行结果</span>' + copyResult + '</div>';
         if (tool.result) {
@@ -2481,6 +2564,7 @@ function toolStatusMarkdown(tool) {
     if (tool.status === 'pending') return '等待批准';
     if (tool.status === 'executing') return '正在执行';
     if (tool.status === 'rejected') return '已拒绝';
+    if (tool.status === 'cancelled') return '已取消';
     if (tool.result) {
         const r = tool.result;
         let status = r.timedOut ? '执行超时'
@@ -2601,6 +2685,43 @@ function exportAiChat() {
         return;
     }
     toast('当前环境不支持导出', 'error');
+}
+
+function handleAiComposerAction() {
+    if (aiComposerCanCancel(ai.requestInFlight, ai.awaitingApproval, ai.executingTool)) {
+        cancelAiWait();
+    } else {
+        submitChat();
+    }
+}
+
+function cancelAiWait() {
+    if (ai.requestInFlight) {
+        ai.generation++;
+        ai.requestInFlight = false;
+        ai.entries.push({
+            type: 'notice',
+            text: '已取消等待 AI 响应；没有命令被批准或执行。'
+        });
+        updateAiInputState();
+        renderAi();
+        return;
+    }
+    if (ai.awaitingApproval && !ai.executingTool) {
+        const entry = ai.pendingEntry;
+        if (entry && entry.tools) {
+            entry.tools.forEach((tool, index) => cancelTool(entry, index, false));
+        }
+        finishCancelledAiBatch(entry);
+    }
+}
+
+function finishCancelledAiBatch(entry) {
+    ai.awaitingApproval = false;
+    ai.pendingEntry = null;
+    ai.pendingSession = null;
+    updateAiInputState();
+    renderAi();
 }
 
 function submitChat() {
@@ -2885,10 +3006,33 @@ function rejectTool(entry, ti) {
         sessionId: entry.sessionId, connectionId: entry.connectionId
     });
     renderAi();
-    checkBatchComplete(entry, ai.pendingSession);
+    checkBatchComplete(entry, ai.pendingSession, true);
 }
 
-function checkBatchComplete(entry, sessionId) {
+function cancelTool(entry, ti, update) {
+    const tool = entry.tools[ti];
+    if (!tool || tool.status !== 'pending') return;
+    tool.status = 'cancelled';
+    const message = '用户取消了该等待审批任务，命令没有执行。';
+    ai.history.push({
+        role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
+        content: message, error: true, target: entry.target,
+        sessionId: entry.sessionId, connectionId: entry.connectionId
+    });
+    recordToolAudit(entry, tool, {
+        approval: 'CANCELLED',
+        status: 'CANCELLED',
+        exitCodeKnown: false,
+        outputLength: message.length,
+        errorMessage: message
+    });
+    if (update !== false) {
+        renderAi();
+        checkBatchComplete(entry, ai.pendingSession, false);
+    }
+}
+
+function checkBatchComplete(entry, sessionId, continueWithAi) {
     if (!entry || !entry.tools || !entry.tools.length) return;
     for (const t of entry.tools) {
         if (t.status === 'pending' || t.status === 'executing') {
@@ -2900,7 +3044,7 @@ function checkBatchComplete(entry, sessionId) {
     ai.pendingEntry = null;
     updateAiInputState();
     renderAi();
-    requestAi(sessionId);
+    if (continueWithAi !== false) requestAi(sessionId);
 }
 
 function newChat() {
@@ -3579,7 +3723,7 @@ function bindEvents() {
     $('#ai-new-chat').addEventListener('click', newChat);
     $('#ai-export-chat').addEventListener('click', exportAiChat);
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
-    $('#ai-send').addEventListener('click', submitChat);
+    $('#ai-send').addEventListener('click', handleAiComposerAction);
     $('#ai-target-btn').addEventListener('click', showAiTargetPicker);
     $('#ai-input').addEventListener('input', () => { autoGrowAiInput(); updateAiMention(); });
     $('#ai-input').addEventListener('keydown', e => {
@@ -3613,6 +3757,13 @@ function bindEvents() {
         if (e.target.closest('#ai-empty-config')) {
             state.settingsTab = 'providers';
             openPanel('settings-panel');
+            return;
+        }
+        const cancelBtn = e.target.closest('[data-tcancel]');
+        if (cancelBtn) {
+            const entry = ai.entries[parseInt(cancelBtn.dataset.e, 10)];
+            const ti = parseInt(cancelBtn.dataset.t, 10);
+            if (entry) cancelTool(entry, ti, true);
             return;
         }
         const execBtn = e.target.closest('[data-texec]');
@@ -3692,6 +3843,8 @@ if (typeof module !== 'undefined' && module.exports) {
         toolRiskHtml,
         appendAiRuleTemplate,
         aiMentionAcceptsKey,
+        aiComposerCanCancel,
+        aiComposerHint,
         isFolderExpanded,
         toggleFolderExpansion,
         revealFolderPath

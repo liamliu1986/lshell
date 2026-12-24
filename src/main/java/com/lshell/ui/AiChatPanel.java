@@ -65,6 +65,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -107,6 +108,7 @@ public class AiChatPanel extends JPanel {
     private boolean requestInFlight;
     private boolean awaitingApproval;
     private boolean executingTool;
+    private volatile SwingWorker<ChatResponse, Void> aiWorker;
     private boolean thinkingShown;
     private JComponent thinkingRow;
     private Timer thinkingTimer;
@@ -211,7 +213,7 @@ public class AiChatPanel extends JPanel {
                 SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
             }
         });
-        installSendBinding(input, this::submitInput);
+        installSendBinding(input, this::handleComposerPrimaryAction);
         installMentionBindings(input, this::isMentionPopupVisible, this::handleMentionKey);
         inputCard.add(input, BorderLayout.CENTER);
 
@@ -228,7 +230,7 @@ public class AiChatPanel extends JPanel {
         Dimension sendSize = new Dimension(30, 28);
         sendButton.setPreferredSize(sendSize);
         sendButton.setMinimumSize(sendSize);
-        sendButton.addActionListener(e -> submitInput());
+        sendButton.addActionListener(e -> handleComposerPrimaryAction());
         JPanel sendWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         sendWrap.add(sendButton);
         inputBottom.add(sendWrap, BorderLayout.EAST);
@@ -340,6 +342,11 @@ public class AiChatPanel extends JPanel {
     /** Starts a fresh conversation, discarding in-flight responses from the old one. */
     public void newChat() {
         generation++;
+        SwingWorker<ChatResponse, Void> activeAiWorker = aiWorker;
+        if (activeAiWorker != null && !activeAiWorker.isDone()) {
+            activeAiWorker.cancel(true);
+            aiWorker = null;
+        }
         for (PendingTool pending : batch) {
             if (!pending.done && !pending.running) {
                 pending.done = true;
@@ -683,6 +690,78 @@ public class AiChatPanel extends JPanel {
 
     // ---- Sending & AI calls ----------------------------------------------------------------
 
+    static boolean composerCanCancel(boolean requestInFlight, boolean awaitingApproval, boolean executingTool) {
+        return requestInFlight || (awaitingApproval && !executingTool);
+    }
+
+    static String composerStatusHint(boolean targetDisconnected, boolean hasSession,
+                                     boolean requestInFlight, boolean awaitingApproval, boolean executingTool) {
+        if (targetDisconnected) {
+            return "原目标已断开，请点击上方目标按钮切换";
+        }
+        if (!hasSession) {
+            return "连接服务器后即可与 AI 助手对话";
+        }
+        if (executingTool) {
+            return "正在执行命令；远程执行结束前不能从输入框取消";
+        }
+        if (awaitingApproval) {
+            return "请批准、拒绝，或点击右侧 × 取消等待";
+        }
+        if (requestInFlight) {
+            return "AI 正在思考；点击右侧 × 可取消等待";
+        }
+        return "Enter 发送 · Shift+Enter 换行";
+    }
+
+    private boolean canCancelComposer() {
+        return composerCanCancel(requestInFlight, awaitingApproval, executingTool);
+    }
+
+    private void handleComposerPrimaryAction() {
+        if (canCancelComposer()) {
+            cancelCurrentWait();
+        } else {
+            submitInput();
+        }
+    }
+
+    private void cancelCurrentWait() {
+        if (requestInFlight) {
+            SwingWorker<ChatResponse, Void> worker = aiWorker;
+            if (worker != null && !worker.isDone()) {
+                worker.cancel(true);
+            }
+            return;
+        }
+        if (awaitingApproval && !executingTool) {
+            List<PendingTool> pending = new ArrayList<>();
+            for (PendingTool tool : batch) {
+                if (!tool.done && !tool.running) {
+                    pending.add(tool);
+                }
+            }
+            for (PendingTool tool : pending) {
+                cancelPending(tool, false);
+            }
+            finishCancelledBatch();
+        }
+    }
+
+    private void finishCancelledBatch() {
+        List<PendingTool> finished = new ArrayList<>(batch);
+        for (PendingTool pending : finished) {
+            if (pending.done) {
+                history.add(ChatTurnDto.tool(pending.call.id(), pending.call.name(),
+                        pending.resultContent, pending.resultError,
+                        pending.targetName, pending.sessionId, pending.connectionId));
+            }
+        }
+        batch.clear();
+        awaitingApproval = false;
+        updateInputState();
+    }
+
     private boolean isLocked() {
         return requestInFlight || awaitingApproval || executingTool;
     }
@@ -698,24 +777,31 @@ public class AiChatPanel extends JPanel {
                 ? "向 AI 提问，例如：检查磁盘使用情况…"
                 : (targetDisconnected ? "原目标连接已断开，请在上方切换连接"
                 : "请先连接一台服务器，再向 AI 助手提问"));
-        sendButton.setEnabled(hasSession && !locked);
-        if (targetDisconnected) {
-            hintLabel.setText("原目标已断开，请点击上方目标按钮切换");
+        boolean canCancelComposer = canCancelComposer();
+        sendButton.setEnabled(canCancelComposer || (hasSession && !locked));
+        if (canCancelComposer) {
+            sendButton.setIcon(Icons.of("x", 13, Color.WHITE));
+            sendButton.setToolTipText(requestInFlight ? "取消等待 AI 响应（不会执行命令）" : "取消全部等待批准的命令");
+            sendButton.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                    + " background: #dc2626; hoverBackground: #ef4444; pressedBackground: #b91c1c;"
+                    + " disabledBackground: #15263a; margin: 0, 0, 0, 0;");
+        } else {
+            sendButton.setIcon(Icons.of("send", 13, new Color(0x04121f)));
+            sendButton.setToolTipText(executingTool ? "命令正在远程执行，暂不能从输入框取消" : "发送 (Enter)");
+            sendButton.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                    + " background: #22d3ee; hoverBackground: #67e8f9; pressedBackground: #0ea5b7;"
+                    + " disabledBackground: #15263a; margin: 0, 0, 0, 0;");
+        }
+        String hint = composerStatusHint(targetDisconnected, hasSession,
+                requestInFlight, awaitingApproval, executingTool);
+        hintLabel.setText(hint);
+        if (targetDisconnected || (!hasSession && targetDisconnected)) {
             hintLabel.setForeground(Theme.AMBER);
-        } else if (!hasSession) {
-            hintLabel.setText("连接服务器后即可与 AI 助手对话");
-            hintLabel.setForeground(Theme.TEXT_FAINT);
-        } else if (awaitingApproval) {
-            hintLabel.setText("请先批准或拒绝上方命令");
-            hintLabel.setForeground(Theme.AMBER);
-        } else if (executingTool) {
-            hintLabel.setText("正在执行命令…");
+        } else if (awaitingApproval || executingTool) {
             hintLabel.setForeground(Theme.AMBER);
         } else if (requestInFlight) {
-            hintLabel.setText("AI 正在思考…");
             hintLabel.setForeground(Theme.ACCENT);
         } else {
-            hintLabel.setText("Enter 发送 · Shift+Enter 换行");
             hintLabel.setForeground(Theme.TEXT_FAINT);
         }
     }
@@ -786,14 +872,27 @@ public class AiChatPanel extends JPanel {
 
             @Override
             protected void done() {
+                if (aiWorker == this) {
+                    aiWorker = null;
+                }
                 if (gen != generation) {
                     return;
                 }
                 requestInFlight = false;
                 hideThinking();
+                if (isCancelled()) {
+                    addSystemNotice("已取消等待 AI 响应；没有命令被批准或执行。", null);
+                    updateInputState();
+                    scrollToBottom();
+                    return;
+                }
                 try {
                     ChatResponse response = get();
                     handleResponse(response, target);
+                } catch (CancellationException ex) {
+                    addSystemNotice("已取消等待 AI 响应；没有命令被批准或执行。", null);
+                    updateInputState();
+                    scrollToBottom();
                 } catch (Exception ex) {
                     String message = friendlyError(ex);
                     addSystemNotice(message, () -> {
@@ -806,6 +905,7 @@ public class AiChatPanel extends JPanel {
                 }
             }
         };
+        aiWorker = worker;
         worker.execute();
     }
 
@@ -1047,7 +1147,29 @@ public class AiChatPanel extends JPanel {
         checkBatchComplete();
     }
 
+    private void cancelPending(PendingTool pending, boolean updateBatch) {
+        if (pending.done || pending.running) {
+            return;
+        }
+        pending.done = true;
+        pending.resultContent = "用户取消了该等待审批任务，命令没有执行。";
+        pending.rawOutput = pending.resultContent;
+        pending.resultError = true;
+        if (pending.card != null) {
+            pending.card.setCancelled(pending.resultContent);
+        }
+        recordAudit(pending, "CANCELLED", "CANCELLED", null, false,
+                null, pending.resultContent.length(), false, pending.resultContent);
+        if (updateBatch) {
+            checkBatchComplete(false);
+        }
+    }
+
     private void checkBatchComplete() {
+        checkBatchComplete(true);
+    }
+
+    private void checkBatchComplete(boolean continueWithAi) {
         if (batch.isEmpty()) {
             updateInputState();
             return;
@@ -1068,7 +1190,9 @@ public class AiChatPanel extends JPanel {
                     p.targetName, p.sessionId, p.connectionId));
         }
         updateInputState();
-        requestAi(preferredSession);
+        if (continueWithAi) {
+            requestAi(preferredSession);
+        }
     }
 
     private static String normalizeConsoleNewlines(String text) {
@@ -1526,6 +1650,7 @@ public class AiChatPanel extends JPanel {
         private final JPanel inner = Widgets.transparent(null);
         private final JButton executeBtn;
         private final JButton rejectBtn;
+        private final JButton cancelBtn;
 
         ToolCardView(PendingTool pending) {
             super(new BorderLayout(), new Color(0x0c1628), new Color(0x22344f), 12);
@@ -1580,12 +1705,16 @@ public class AiChatPanel extends JPanel {
 
             // Actions
             rejectBtn = Widgets.dangerButton("拒绝", Icons.of("x", 11, Theme.RED));
-            rejectBtn.setToolTipText("拒绝执行该命令，并把结果告诉 AI");
+            rejectBtn.setToolTipText("拒绝执行该命令，并把拒绝结果反馈给 AI 继续分析");
+            cancelBtn = Widgets.secondaryButton("取消", Icons.of("minus-circle", 11, Theme.TEXT_MUTED));
+            cancelBtn.setToolTipText("取消该等待审批任务，不向 AI 反馈拒绝结果");
             executeBtn = Widgets.successButton("执行", Icons.of("play", 11, new Color(0x03170f)));
             executeBtn.setToolTipText("批准并在该卡片绑定的 SSH 会话中执行命令");
             rejectBtn.addActionListener(e -> rejectPending(pending));
+            cancelBtn.addActionListener(e -> cancelPending(pending, true));
             executeBtn.addActionListener(e -> executePending(pending));
             actionsRow.add(rejectBtn);
+            actionsRow.add(cancelBtn);
             actionsRow.add(executeBtn);
             inner.add(fullWidth(actionsRow, 0, 0));
         }
@@ -1601,15 +1730,26 @@ public class AiChatPanel extends JPanel {
             setStatus("正在执行…", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
             executeBtn.setEnabled(false);
             rejectBtn.setEnabled(false);
+            cancelBtn.setEnabled(false);
         }
 
         void setRejected(String resultText) {
             setStatus("已拒绝", Theme.TEXT_MUTED, new Color(0x1a2438));
             actionsRow.setVisible(false);
-            JPanel rejectedRow = Widgets.transparent(new BorderLayout(6, 0));
-            rejectedRow.add(Widgets.label(resultText, 11.5f, Theme.TEXT_MUTED), BorderLayout.CENTER);
-            rejectedRow.add(copyButton("复制结果", resultText, "审批结果"), BorderLayout.EAST);
-            inner.add(fullWidth(rejectedRow, 2, 0));
+            addClosedResultRow(resultText);
+        }
+
+        void setCancelled(String resultText) {
+            setStatus("已取消", Theme.TEXT_MUTED, new Color(0x1a2438));
+            actionsRow.setVisible(false);
+            addClosedResultRow(resultText);
+        }
+
+        private void addClosedResultRow(String resultText) {
+            JPanel resultRow = Widgets.transparent(new BorderLayout(6, 0));
+            resultRow.add(Widgets.label(resultText, 11.5f, Theme.TEXT_MUTED), BorderLayout.CENTER);
+            resultRow.add(copyButton("复制结果", resultText, "审批结果"), BorderLayout.EAST);
+            inner.add(fullWidth(resultRow, 2, 0));
             inner.revalidate();
             inner.repaint();
             revalidate();

@@ -212,7 +212,7 @@ public final class ConnectionTransferService {
         String format = root.path("format").asText("");
         if (!FORMAT_ID.equals(format)) {
             throw ApiException.badRequest("IMPORT_FORMAT_INVALID",
-                    "这不是 Lshell 连接导出文件（format 应为 " + FORMAT_ID + "）。");
+                    "这不是 Smartchat Term 连接导出文件（format 应为 " + FORMAT_ID + "）。");
         }
         int version = root.path("version").asInt(0);
         if (version <= 0 || version > FORMAT_VERSION) {

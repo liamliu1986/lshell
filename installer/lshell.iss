@@ -1,12 +1,16 @@
-; Lshell Windows installer script (Inno Setup 6)
+; Smartchat Term (SCterm) Windows installer script (Inno Setup 6)
 ; Build with: installer\build-installer.ps1
+; Compatibility note: AppId, Lshell.exe and Lshell-Setup-* asset names stay stable
+; so 0.4.x users can upgrade in place and the built-in updater keeps working.
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
 #endif
 
-#define MyAppName "Lshell"
-#define MyAppPublisher "liamliu1986"
+#define MyAppName "Smartchat Term"
+; Keep the historical installation folder for in-place upgrades from 0.4.x.
+#define MyAppDirName "Lshell"
+#define MyAppPublisher "Smartchat Studio"
 #define MyAppURL "https://github.com/liamliu1986/lshell"
 #define MyAppExeName "Lshell.exe"
 
@@ -24,7 +28,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={autopf}\{#MyAppDirName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -55,6 +59,13 @@ Source: "..\build\app-image\Lshell\*"; DestDir: "{app}"; Flags: ignoreversion re
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[InstallDelete]
+; Remove only the legacy display-name shortcuts created by 0.4.x; AppId and install directory stay compatible.
+Type: files; Name: "{autoprograms}\Lshell\Lshell.lnk"
+Type: files; Name: "{autoprograms}\Lshell.lnk"
+Type: files; Name: "{autodesktop}\Lshell.lnk"
+Type: dirifempty; Name: "{autoprograms}\Lshell"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

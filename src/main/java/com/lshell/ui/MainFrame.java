@@ -55,7 +55,7 @@ public class MainFrame extends JFrame {
     private final FileManagerPanel filePanel;
 
     public MainFrame(AppContext context) {
-        super("Lshell · SSH 智能工作台");
+        super("Smartchat Term · SSH 智能工作台");
         this.context = context;
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -284,8 +284,8 @@ public class MainFrame extends JFrame {
     /** Imports connections from a Lshell export file (fixed JSON format). */
     private void importConnections() {
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("选择 Lshell 连接导出文件");
-        chooser.setFileFilter(new FileNameExtensionFilter("Lshell 连接导出文件 (*.json)", "json"));
+        chooser.setDialogTitle("选择 Smartchat Term 连接导出文件");
+        chooser.setFileFilter(new FileNameExtensionFilter("Smartchat Term 连接导出文件 (*.json)", "json"));
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
         }
@@ -438,8 +438,8 @@ public class MainFrame extends JFrame {
         dashboardPanel.setSession(session);
         filePanel.setSession(session);
         updateDockToolState();
-        setTitle(active == null ? "Lshell · SSH 智能工作台"
-                : "Lshell · " + active.name() + " — " + active.username() + "@" + active.host());
+        setTitle(active == null ? "Smartchat Term · SSH 智能工作台"
+                : "Smartchat Term · " + active.name() + " — " + active.username() + "@" + active.host());
     }
 
     // ---- Shortcuts & lifecycle -------------------------------------------------------------

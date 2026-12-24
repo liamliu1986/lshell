@@ -185,7 +185,7 @@ public final class AuditService {
     public String toMarkdown(List<AuditRecord> records) {
         List<AuditRecord> items = records == null ? List.of() : records;
         StringBuilder sb = new StringBuilder();
-        sb.append("# Lshell 命令审计报告\n\n");
+        sb.append("# Smartchat Term 命令审计报告\n\n");
         sb.append("- 生成时间：").append(TIME_FORMAT.format(Instant.now())).append('\n');
         sb.append("- 记录数量：").append(items.size()).append('\n');
         sb.append("- 说明：报告只包含命令、目标、风险、审批、执行状态和输出长度；不包含远程输出正文。\n\n");
