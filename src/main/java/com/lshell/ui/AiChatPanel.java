@@ -210,15 +210,8 @@ public class AiChatPanel extends JPanel {
                 SwingUtilities.invokeLater(AiChatPanel.this::updateMentionPopup);
             }
         });
-        input.addKeyListener(new java.awt.event.KeyAdapter() {
-            @Override
-            public void keyPressed(KeyEvent e) {
-                if (mentionPopup.isVisible() && handleMentionKey(e)) {
-                    e.consume();
-                }
-            }
-        });
         installSendBinding(input, this::submitInput);
+        installMentionBindings(input, mentionPopup::isVisible, this::handleMentionKey);
         inputCard.add(input, BorderLayout.CENTER);
 
         JPanel inputBottom = Widgets.transparent(new BorderLayout());
@@ -585,19 +578,22 @@ public class AiChatPanel extends JPanel {
         mentionScroll.setPreferredSize(new Dimension(350, Math.min(190, 36 * matches.size() + 10)));
         mentionPopup.pack();
         if (!mentionPopup.isVisible()) {
+            input.setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
+                    java.util.Collections.emptySet());
+            hintLabel.setText("↑↓ 选择 · Enter/Tab 确认 · Esc 取消");
             mentionPopup.show(input, 6, -mentionPopup.getPreferredSize().height - 4);
         }
     }
 
-    private boolean handleMentionKey(KeyEvent e) {
-        if (isShiftEnter(e)) {
+    private boolean handleMentionKey(int keyCode, int modifiersEx) {
+        if (keyCode == KeyEvent.VK_ENTER && isShiftEnter(modifiersEx)) {
             return false;
         }
         if (mentionModel.isEmpty()) {
             return false;
         }
         int selected = mentionList.getSelectedIndex();
-        switch (e.getKeyCode()) {
+        switch (keyCode) {
             case KeyEvent.VK_DOWN -> {
                 mentionList.setSelectedIndex(Math.min(mentionModel.size() - 1, selected + 1));
                 mentionList.ensureIndexIsVisible(mentionList.getSelectedIndex());
@@ -650,6 +646,10 @@ public class AiChatPanel extends JPanel {
         mentionStart = -1;
         if (mentionPopup != null && mentionPopup.isVisible()) {
             mentionPopup.setVisible(false);
+            input.setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null);
+            if (hintLabel != null) {
+                hintLabel.setText("Enter 发送 · Shift+Enter 换行");
+            }
         }
     }
 
@@ -1009,8 +1009,55 @@ public class AiChatPanel extends JPanel {
     }
 
     static boolean isShiftEnter(KeyEvent event) {
-        return event != null && event.getKeyCode() == KeyEvent.VK_ENTER
-                && (event.getModifiersEx() & InputEvent.SHIFT_DOWN_MASK) != 0;
+        return event != null && isShiftEnter(event.getModifiersEx());
+    }
+
+    private static boolean isShiftEnter(int modifiersEx) {
+        return (modifiersEx & InputEvent.SHIFT_DOWN_MASK) != 0;
+    }
+
+    interface MentionKeyHandler {
+        boolean handle(int keyCode, int modifiersEx);
+    }
+
+    static void installMentionBindings(JTextArea input, java.util.function.BooleanSupplier popupVisible,
+                                       MentionKeyHandler handler) {
+        bindMentionKey(input, popupVisible, handler, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0),
+                "lshell.chat-send");
+        bindMentionKey(input, popupVisible, handler, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0),
+                "move-up");
+        bindMentionKey(input, popupVisible, handler, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0),
+                "move-down");
+        bindMentionKey(input, popupVisible, handler, KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0),
+                "focus-traversal-forward");
+        bindMentionKey(input, popupVisible, handler, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                "cancel");
+    }
+
+    private static void bindMentionKey(JTextArea input, java.util.function.BooleanSupplier popupVisible,
+                                       MentionKeyHandler handler, KeyStroke stroke, String fallbackActionKey) {
+        Object existingKey = input.getInputMap().get(stroke);
+        String actionKey = existingKey instanceof String existing ? existing : "lshell.mention-fallback." + fallbackActionKey;
+        javax.swing.Action resolvedFallback = input.getActionMap().get(actionKey);
+        if (resolvedFallback == null) {
+            resolvedFallback = input.getActionMap().get(fallbackActionKey);
+        }
+        final javax.swing.Action fallback = resolvedFallback;
+        input.getActionMap().put(actionKey, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent event) {
+                int modifiers = event == null ? 0 : event.getModifiers();
+                if (popupVisible.getAsBoolean() && handler.handle(stroke.getKeyCode(), modifiers)) {
+                    return;
+                }
+                if (fallback != null) {
+                    fallback.actionPerformed(event);
+                } else if (stroke.getKeyCode() == KeyEvent.VK_TAB) {
+                    input.transferFocus();
+                }
+            }
+        });
+        input.getInputMap().put(stroke, actionKey);
     }
 
     static void installSendBinding(JTextArea input, Runnable send) {
