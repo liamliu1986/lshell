@@ -126,7 +126,7 @@ Lshell 的连接迁移统一使用 **自己的导出格式** `lshell-connections
   "format": "lshell-connections",
   "version": 1,
   "exportedAt": "2026-12-18T15:20:00Z",
-  "source": "Lshell 0.4.4",
+  "source": "Lshell 0.4.5",
   "folders": ["生产环境", "生产环境/电商"],
   "connections": [
     {

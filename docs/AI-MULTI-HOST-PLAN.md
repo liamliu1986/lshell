@@ -148,6 +148,12 @@
 - 保留独立 `exec` 兼容通道，不恢复 `echo/printf/$?` 注入；新增 `ExecListener` 实时回调，将命令标题、stdout/stderr、结束状态或失败信息以只读镜像写入绑定会话的终端视图。远端控制序列会先被剥离，只映射换行、回车和制表符，避免不可信输出控制光标或终端模式。
 - 新增分片 UTF-8 解码与终端镜像文本单元测试；桌面 176 项测试、Windows 安装包和启动冒烟通过。Android release 编译、JS 回归、APK 签名及 MuMu Android 15 覆盖安装通过（versionCode 19，原连接保留）；Console 镜像改动为桌面端实现，Android 本版本仅同步版本号与发版流程。当前实现不改变交互 Shell 的 `cd/export` 状态；如后续支持普通服务器“在当前 Shell 中执行并保留状态”，再在新建/编辑连接的高级设置中增加执行通道策略（默认兼容 `exec`，可选当前 Shell），交换机/路由器无需用户强制选择。
 
+**修复 @ 提及菜单回车确认（v0.4.5，2026-12-24）**
+
+- 用户反馈桌面 AI Chat 中输入 `@` 后出现目标选择菜单，鼠标可选，但键盘选择后按 Enter 无法完成选定。根因是 Swing InputMap 的 Enter 发送动作和方向键默认动作先于普通 `KeyListener` 执行，菜单打开时 Enter 可能直接发送，↑/↓ 也可能移动输入光标而非候选。
+- 将 Enter/Tab/↑/↓/Esc 的菜单处理前移到 InputMap/ActionMap；菜单可见时优先确认或切换候选，菜单不可见时回退原按键动作。Shift+Enter 保持插入换行；菜单打开期间临时接管 Tab 焦点遍历，关闭后恢复。底部提示同步显示 `↑↓ 选择 · Enter/Tab 确认 · Esc 取消`。
+- 新增菜单 Enter 优先于发送绑定、Shift+Enter 换行和默认按键回退测试；桌面 179 项测试、Windows 安装包、版本元数据核对和启动冒烟通过。Android release 编译、JavaScript 回归、APK 签名及 versionCode 20/0.4.5 元数据通过；发版时 MuMu 未运行且 `127.0.0.1:16384` 拒绝连接，未执行覆盖安装。该问题与修复为桌面 Swing 端，Android Web 端原有提及键盘回归继续保留。
+
 ---
 
 ## 阶段二：命令风险分级、审批与审计（v0.4.x）
