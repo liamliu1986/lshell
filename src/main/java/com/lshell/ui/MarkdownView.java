@@ -223,7 +223,7 @@ public class MarkdownView extends JComponent {
         }
     }
 
-    public String plainText() {
+    public synchronized String plainText() {
         if (selectableRows.isEmpty() && laidOutWidth < 0) {
             layoutTo(Math.max(140, getWidth()));
         }
@@ -707,7 +707,7 @@ public class MarkdownView extends JComponent {
 
     // ---- Layout ----------------------------------------------------------------------------
 
-    private void layoutTo(int width) {
+    private synchronized void layoutTo(int width) {
         int safeWidth = Math.max(140, width);
         if (safeWidth == laidOutWidth) {
             return;

@@ -8,9 +8,6 @@ import com.lshell.model.AuthType;
 import com.lshell.model.HostKeyPolicy;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -24,6 +21,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -36,9 +34,12 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.LayoutManager;
+import java.awt.Rectangle;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.io.File;
@@ -71,7 +72,7 @@ public final class ConnectionDialog {
         Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
         JDialog dialog = new JDialog(owner, existing == null ? "新建连接" : "编辑连接",
                 JDialog.DEFAULT_MODALITY_TYPE);
-        dialog.setResizable(false);
+        dialog.setResizable(true);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
         boolean editing = existing != null;
@@ -257,35 +258,29 @@ public final class ConnectionDialog {
         authCards.show(authDeck, authIndex[0] == 1 ? "key" : "password");
 
         // ---- Compose form ----
-        JPanel form = new JPanel();
+        JPanel form = new JPanel(new GridBagLayout());
         form.setOpaque(false);
-        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
-        form.add(rowCompact(
-                fieldGroup("连接名称", nameField),
-                fieldGroup("端口", portField)));
-        form.add(Box.createVerticalStrut(10));
-        form.add(fieldGroup("主机地址", hostField));
-        form.add(Box.createVerticalStrut(10));
-        form.add(rowCompact(
-                fieldGroup("用户名", userField),
-                fieldGroup("所属目录（可用 / 分隔多级）", groupCombo)));
-        form.add(Box.createVerticalStrut(10));
-        form.add(fieldGroup("认证方式", authCombo));
-        form.add(Box.createVerticalStrut(6));
-        form.add(authDeck);
-        form.add(Box.createVerticalStrut(10));
-        form.add(fieldGroup("主机密钥校验策略", policyCombo));
-        form.add(Box.createVerticalStrut(10));
-        form.add(fieldGroup("备注（可选）", descArea));
-        form.add(Box.createVerticalStrut(10));
-        form.add(aiRulesGroup);
-        form.add(Box.createVerticalStrut(5));
-        form.add(aiWarning);
+        GridBagConstraints formGc = new GridBagConstraints();
+        formGc.gridx = 0;
+        formGc.gridy = 0;
+        formGc.fill = GridBagConstraints.HORIZONTAL;
+        formGc.anchor = GridBagConstraints.WEST;
+        formGc.weightx = 1;
 
-        JPanel formWrap = new JPanel(new BorderLayout());
+        addFieldPair(form, formGc, "连接名称", nameField, "端口", portField, 120);
+        addFormRow(form, formGc, fieldGroup("主机地址", hostField));
+        addFieldPair(form, formGc, "用户名", userField, "所属目录", groupCombo, 190);
+        addFormRow(form, formGc, fieldGroup("认证方式", authCombo));
+        addFormRow(form, formGc, authDeck, 6);
+        addFormRow(form, formGc, fieldGroup("主机密钥校验策略", policyCombo));
+        addFormRow(form, formGc, fieldGroup("备注（可选）", descArea));
+        addFormRow(form, formGc, aiRulesGroup);
+        addFormRow(form, formGc, aiWarning, 0);
+
+        ScrollableFormPanel formWrap = new ScrollableFormPanel(new BorderLayout());
         formWrap.setOpaque(false);
         formWrap.setBorder(BorderFactory.createEmptyBorder(0, 22, 6, 22));
-        formWrap.add(form, BorderLayout.CENTER);
+        formWrap.add(form, BorderLayout.NORTH);
 
         JScrollPane formScroll = new JScrollPane(formWrap);
         formScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -294,7 +289,7 @@ public final class ConnectionDialog {
         formScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         formScroll.getVerticalScrollBar().setUnitIncrement(16);
         Widgets.styleScrollBar(formScroll.getVerticalScrollBar());
-        formScroll.setPreferredSize(new Dimension(500, 470));
+        formScroll.setPreferredSize(new Dimension(560, 470));
         root.add(formScroll, BorderLayout.CENTER);
 
         // ---- Footer ----
@@ -419,9 +414,14 @@ public final class ConnectionDialog {
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.setContentPane(root);
         dialog.pack();
-        if (dialog.getWidth() < 560) {
-            dialog.setSize(560, dialog.getHeight());
-        }
+        dialog.setMinimumSize(new Dimension(620, 420));
+
+        java.awt.Rectangle screenBounds = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .getMaximumWindowBounds();
+        int targetWidth = Math.max(620, Math.min(760, dialog.getWidth() + 24));
+        int targetHeight = Math.min(dialog.getHeight(), screenBounds.height - 24);
+        targetHeight = Math.max(420, targetHeight);
+        dialog.setSize(targetWidth, targetHeight);
         dialog.setLocationRelativeTo(parent);
         SwingUtilities.invokeLater(nameField::requestFocusInWindow);
         dialog.setVisible(true);
@@ -438,29 +438,64 @@ public final class ConnectionDialog {
         area.requestFocusInWindow();
     }
 
-    private static JPanel rowCompact(JComponent left, JComponent right) {
-        JPanel row = Widgets.transparent(new GridBagLayout());
-        GridBagConstraints gc = new GridBagConstraints();
-        gc.gridy = 0;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        gc.weightx = 1;
-        gc.anchor = GridBagConstraints.WEST;
-        gc.gridx = 0;
-        gc.insets = new Insets(0, 0, 0, 6);
-        row.add(left, gc);
-        gc.gridx = 1;
-        gc.weightx = 0;
-        gc.insets = new Insets(0, 6, 0, 0);
-        Dimension rightSize = right.getPreferredSize();
-        int rightWidth = right instanceof JComponent c && c.getComponentCount() > 0
-                ? Math.max(110, Math.min(140, rightSize.width + 20)) : 140;
-        JPanel rightWrap = Widgets.transparent(new BorderLayout());
-        rightWrap.setPreferredSize(new Dimension(rightWidth, rightSize.height));
-        rightWrap.add(right, BorderLayout.CENTER);
-        row.add(rightWrap, gc);
-        row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
-        return row;
+    private static void addFormRow(JPanel form, GridBagConstraints gc, JComponent row) {
+        addFormRow(form, gc, row, 10);
+    }
+
+    private static void addFormRow(JPanel form, GridBagConstraints gc, JComponent row, int bottomGap) {
+        gc.gridwidth = GridBagConstraints.REMAINDER;
+        gc.insets = new Insets(0, 0, bottomGap, 0);
+        form.add(row, gc);
+        gc.gridy++;
+    }
+
+    private static void addFieldPair(JPanel form, GridBagConstraints gc,
+                                     String leftLabel, JComponent leftField,
+                                     String rightLabel, JComponent rightField,
+                                     int rightWidth) {
+        int firstRow = gc.gridy;
+
+        JLabel leftTitle = Widgets.boldLabel(leftLabel, 12, Theme.TEXT_SOFT);
+        JLabel rightTitle = Widgets.boldLabel(rightLabel, 12, Theme.TEXT_SOFT);
+        Dimension titlePref = rightTitle.getPreferredSize();
+        rightTitle.setPreferredSize(new Dimension(rightWidth, titlePref.height));
+
+        GridBagConstraints labelGc = (GridBagConstraints) gc.clone();
+        labelGc.gridy = firstRow;
+        labelGc.gridx = 0;
+        labelGc.gridwidth = 1;
+        labelGc.weightx = 1;
+        labelGc.fill = GridBagConstraints.HORIZONTAL;
+        labelGc.insets = new Insets(0, 0, 5, 10);
+        form.add(leftTitle, labelGc);
+
+        labelGc.gridx = 1;
+        labelGc.weightx = 0;
+        labelGc.insets = new Insets(0, 0, 5, 0);
+        form.add(rightTitle, labelGc);
+
+        if (leftField instanceof JTextField tf) {
+            tf.setFont(Theme.ui(13));
+        }
+        Dimension rightPref = rightField.getPreferredSize();
+        rightField.setMinimumSize(new Dimension(rightWidth, rightPref.height));
+        rightField.setPreferredSize(new Dimension(rightWidth, rightPref.height));
+
+        GridBagConstraints fieldGc = (GridBagConstraints) gc.clone();
+        fieldGc.gridy = firstRow + 1;
+        fieldGc.gridx = 0;
+        fieldGc.gridwidth = 1;
+        fieldGc.weightx = 1;
+        fieldGc.fill = GridBagConstraints.HORIZONTAL;
+        fieldGc.insets = new Insets(0, 0, 10, 10);
+        form.add(leftField, fieldGc);
+
+        fieldGc.gridx = 1;
+        fieldGc.weightx = 0;
+        fieldGc.insets = new Insets(0, 0, 10, 0);
+        form.add(rightField, fieldGc);
+
+        gc.gridy = firstRow + 2;
     }
 
     private static JPanel fieldGroup(String label, JComponent field) {
@@ -478,6 +513,38 @@ public final class ConnectionDialog {
         int fieldH = field.getPreferredSize().height;
         group.setMaximumSize(new Dimension(Integer.MAX_VALUE, pref.height < 10 ? fieldH + 24 : Math.max(pref.height, fieldH + 24)));
         return group;
+    }
+
+    /** Form panel tracks the scroll viewport width and never requests horizontal scrolling. */
+    private static final class ScrollableFormPanel extends JPanel implements Scrollable {
+        private ScrollableFormPanel(LayoutManager layout) {
+            super(layout);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(32, visibleRect.height - 24);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
     }
 
     private static String comboText(JComboBox<String> combo) {
