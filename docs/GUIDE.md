@@ -2,7 +2,7 @@
 
 Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 SSH 工作台：Windows 桌面端（Java 21 + Swing）与 Android 端（WebView + xterm.js）共享同一套核心能力。所有连接、密码、API Key 与模型配置都只保存在本机，不经过任何中转服务器。
 
-> 兼容说明：v0.5.0 起用户可见名称改为 Smartchat Term / SCterm；内部包名、`~/.lshell` 数据目录、`LSHELL_*` 环境变量、`com.lshell.android` applicationId、安装 AppId、`Lshell.exe`、`Lshell-Setup-*` / `Lshell-Android-*` 资产名和 `lshell-connections` 导入格式保持不变，以支持覆盖升级和旧数据迁移。
+> v0.6.0 技术标识迁移：Java 包名为 `com.scterm`，桌面默认数据目录为 `~/.scterm`，新环境变量/系统属性使用 `SCTERM_*` / `scterm.*`，Windows exe、安装目录和新 Release 资产前缀使用 `Scterm`。桌面端兼容旧 `LSHELL_*` / `lshell.*` 配置并自动复制旧 `~/.lshell` 数据；Windows 沿用原 AppId 可原地升级。Android 新包名为 `com.scterm.android`，不能覆盖旧包 `com.lshell.android`，需通过导出/导入迁移连接。
 
 - 项目地址：<https://github.com/liamliu1986/scterm>
 - 下载页面：<https://github.com/liamliu1986/scterm/releases/latest>
@@ -39,27 +39,28 @@ Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 
 
 ### Windows 桌面端
 
-1. 打开 [Releases](https://github.com/liamliu1986/scterm/releases/latest)，下载 `Lshell-Setup-<版本>.exe`（v0.1.6 为 `Lshell-Setup-0.1.6.exe`）。
-2. 双击运行安装向导，按提示完成安装。安装程序按当前用户安装，**不需要管理员权限**，也不需要预装 Java（已内置运行时）。
-3. 从开始菜单或桌面快捷方式启动 **Smartchat Term**（内部可执行文件名仍为 `Lshell.exe`）。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
-4. 卸载：在“设置 → 应用”中卸载，或运行安装目录下的 `unins000.exe`。卸载**不会删除** `~/.lshell` 中的连接与密钥数据。
+1. 打开 [Releases](https://github.com/liamliu1986/scterm/releases/latest)，v0.6.0 主安装包为 `Scterm-Setup-<版本>.exe`；同内容的 `Lshell-Setup-<版本>.exe` 仅作为旧版应用内更新器兼容别名。v0.5.0 及更早历史资产名为 `Lshell-Setup-<版本>.exe`。
+2. 双击运行安装向导，按提示完成安装。安装程序按当前用户安装，**不需要管理员权限**，也不需要预装 Java（已内置运行时）。全新安装默认目录为 `Programs\Scterm`。
+3. 从开始菜单或桌面快捷方式启动 **Smartchat Term**（v0.6.0 起可执行文件为 `Scterm.exe`）。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
+4. 从 0.4.x/0.5.x 升级时沿用同一 Windows AppId，Inno 会沿用注册表记录的旧目录（通常是 `Programs\Lshell`）；安装器会先清理旧 `app/`、`runtime/`、`Lshell.exe` 和旧快捷方式，再放入新版文件。卸载不会删除数据目录。
 
 ### Android 端
 
-1. 下载 `Lshell-Android-<版本>.apk`（v0.1.6 为 `Lshell-Android-0.1.6.apk`）并传到手机。
+1. v0.6.0 及以后下载 `Scterm-Android-<版本>.apk`；v0.5.0 及更早历史资产名为 `Lshell-Android-<版本>.apk`。v0.6.0 不提供 Android 旧名别名，避免把跨包安装误解为普通覆盖升级。
 2. 允许“安装未知来源应用”后安装。最低支持 Android 8.0（API 26）。
-3. 启动后自动检查更新，也可以在“设置”面板底部点击“检查更新”。首次在线更新需要按提示允许 Smartchat Term“安装未知应用”。
+3. v0.6.0 的 Android `applicationId` 为 `com.scterm.android`，与旧版 `com.lshell.android` 是两个应用，不能覆盖安装，也不能由新包读取旧包私有目录。请先在旧版导出连接，再安装新版并导入；两个应用可以暂时共存。
+4. 新版启动后可检查未来的 `Scterm-*` 更新；不要用旧版应用内更新作为迁移到新包的主要路径。首次在线更新需要按提示允许 Smartchat Term“安装未知应用”。
 
 ### 命令行运行（开发/便携）
 
 ```powershell
 # 打包并运行
 .\mvnw.cmd package
-java -jar target\lshell.jar
+java -jar target\scterm.jar
 
 # 使用独立的数据目录（不影响日常数据）
-$env:LSHELL_DATA_DIR = "D:\lshell-data"
-java -Dfile.encoding=UTF-8 -jar target\lshell.jar
+$env:SCTERM_DATA_DIR = "D:\scterm-data"
+java -Dfile.encoding=UTF-8 -jar target\scterm.jar
 ```
 
 ---
@@ -108,14 +109,14 @@ Android 端布局类似：顶部为连接与设置入口，中间为终端/资�
 
 ### 连接导出 / 导入（固定格式）
 
-Smartchat Term 的连接迁移统一使用 **自己的导出格式** `lshell-connections` v1（JSON；内部格式 ID 保留旧名以兼容旧文件），不再提供 `~/.ssh/config` 或 FinalShell 的直接导入入口。
+Smartchat Term 的连接迁移统一使用 **自己的导出格式**：新版格式 ID 为 `scterm-connections` v1，同时兼容导入旧版 `lshell-connections` v1；不再提供 `~/.ssh/config` 或 FinalShell 的直接导入入口。
 
 左侧栏有两个按钮：
 
 - **导出**（向上箭头图标）：打开导出对话框，可选择是否「包含密码等敏感信息」。
   - 选择包含敏感信息时必须设置**导出密码**（至少 4 位）；密码与私钥口令会使用 AES-256-GCM 加密后写入文件（密钥由 PBKDF2-HMAC-SHA256、210 000 次迭代派生），**导出文件中不会出现明文凭据**。
   - 不勾选时只导出主机、账号、端口、目录等基本信息。
-  - 文件默认名为 `lshell-connections-yyyyMMdd-HHmmss.json`，保存位置由系统保存对话框决定。
+  - 文件默认名为 `scterm-connections-yyyyMMdd-HHmmss.json`，保存位置由系统保存对话框决定。
 - **导入**（向下箭头图标）：只能选择上述固定格式的导出文件。
   - 文件格式（`format`）或版本（`version`）不匹配时会直接拒绝并提示。
   - 包含加密敏感信息时，会要求输入导出密码；密码错误会提示“导出密码不正确或文件已损坏”。
@@ -126,10 +127,10 @@ Smartchat Term 的连接迁移统一使用 **自己的导出格式** `lshell-con
 
 ```json
 {
-  "format": "lshell-connections",
+  "format": "scterm-connections",
   "version": 1,
   "exportedAt": "2026-12-18T15:20:00Z",
-  "source": "Lshell 0.4.9",
+  "source": "Scterm 0.6.0",
   "folders": ["生产环境", "生产环境/电商"],
   "connections": [
     {
@@ -145,7 +146,7 @@ Smartchat Term 的连接迁移统一使用 **自己的导出格式** `lshell-con
 }
 ```
 
-> Android 端同样支持导出与导入：连接面板右上角新增「导入」「导出」按钮，导出通过系统保存对话框写入文件，导入通过系统文件选择器读取文件；两者使用同一套格式。
+> Android 端同样支持导出与导入：连接面板右上角提供「导入」「导出」按钮。Android 10 及以上版本导出会写入公共 `下载/Scterm/`（`Download/Scterm`）目录并自动处理同名文件；Android 8/9 通过系统保存对话框选择位置。导入统一通过系统文件选择器读取文件；两者使用同一套格式。
 
 ---
 
@@ -348,7 +349,7 @@ Android 端的配置逻辑与桌面端一致：
    - 命令一旦进入 **正在执行**，说明独立 SSH exec 通道已经启动。当前版本不会伪造“远程进程已终止”；输入框会提示远程执行结束前不能从输入框取消。默认超时或 SSH 通道结束后会进入完成、失败或超时状态。
 6. AI 不会在未经你点击“执行”的情况下运行任何命令。当前没有“安全只读自动执行”或“本任务允许同类命令”选项，L0 命令也同样需要逐条批准。
 7. 若 AI 给出的命令不可用或你想拒绝，可点击“拒绝”，或直接在终端中自行输入命令；终端内 AI 补全只会填入候选内容，仍需你按 `Enter` 才会执行。
-8. 单条命令默认超时 60 秒（可通过环境变量 `LSHELL_EXEC_TIMEOUT_SECONDS` 调整），超时会终止本次远程命令并把超时结果回传给 AI。
+8. 单条命令默认超时 60 秒（可通过环境变量 `SCTERM_EXEC_TIMEOUT_SECONDS` 调整），超时会终止本次远程命令并把超时结果回传给 AI。
 9. 全局时间线可讨论多个连接，但每次模型请求只携带目标会话的终端摘录与最近命令；带目标元数据的历史消息也按会话隔离。`新对话` 可清空当前全局时间线（桌面端右上角或 AI 面板顶部按钮，Android 为 AI 面板的“新对话”）。
 10. **选择、复制与导出**：桌面端可拖选 AI 回复、用户消息、命令和结果，使用 `Ctrl+C`、`Ctrl+A` 或右键复制；代码块右上角的“复制代码”只复制代码原文。消息和卡片另有“复制回复 / 复制消息 / 复制命令 / 复制结果”按钮，大结果复制读取实际接收的执行结果，而不是界面截断文本；SSH 层因输出上限未接收的远端内容无法恢复，结果会保留截断标记。Android 可长按选择，或使用对应复制按钮。AI 面板顶部的导出菜单 / “导出”按钮可复制整段对话或保存 Markdown，内容包括目标、命令、说明、审批执行状态和结果，不包含界面按钮文字。输入框照常支持多行粘贴；桌面端 `Enter` 发送、`Shift+Enter` 换行，Android 保持相同按键逻辑。
 11. **自定义行为规范**：在“模型与路由设置 → 路由设置”（Android 为“设置 → 路由设置”）可填写全局 AI 补充提示词，最多 8000 个字符；编辑连接时可填写该连接专属规则，最多 4000 个字符，并可追加生产 / 测试环境模板。保存时自动去除首尾空白，清空即恢复默认；旧版客户端保存连接或路由时不会误清空已有规则。连接规则会随连接配置一起导出 / 导入。
@@ -360,7 +361,7 @@ Android 端的配置逻辑与桌面端一致：
 桌面端会自动把 AI 命令的审批与执行事件追加到本机：
 
 ```text
-~/.lshell/audit/command-audit.jsonl
+~/.scterm/audit/command-audit.jsonl
 ```
 
 桌面端点击左侧栏顶部的盾牌图标，或进入 **模型与路由设置 → 命令审计**，可按目标连接、时间范围、风险级别、状态和关键词筛选，并查看完整命令、风险原因、审批方式、退出码、耗时和输出长度。窗口支持导出 Markdown 运维报告或 JSON 结构化记录。Android 端审批流也会写入同一格式的 `audit/command-audit.jsonl`，当前版本暂未提供移动端审计浏览页面，可通过桌面端数据目录或后续版本查看。
@@ -414,7 +415,7 @@ Android 端的配置逻辑与桌面端一致：
   - Android 端点击“上传文件”，通过系统文件选择器选择（支持多选），选择期间应用会启动会话保活服务保持 SSH 连接，返回后自动上传并刷新列表。
 - **下载文件**：
   - 桌面端选中文件后点击“下载”，在保存对话框中选择本地保存位置。
-  - Android 端在预览窗口点击“下载到本机”，文件会直接保存到公共 **`下载/Lshell`** 目录（`Download/Lshell`），同名文件自动重命名为 `名称 (1).后缀`，完成后会提示保存位置。
+  - Android 端在预览窗口点击“下载到本机”，文件会直接保存到公共 **`下载/Scterm`** 目录（`Download/Scterm`），同名文件自动重命名为 `名称 (1).后缀`，完成后会提示保存位置。
 - 使用前提：远程服务器运行了 SFTP 子系统（OpenSSH 默认开启 `Subsystem sftp`）。没有权限访问的目录（如部分 `systemd-private-*`）会提示读取失败，属于正常现象。
 
 ---
@@ -435,12 +436,12 @@ Android 端的配置逻辑与桌面端一致：
 
 | 平台 | 数据位置 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端 | `C:\Users\<你>\.lshell\`（即 `~/.lshell`） | `lshell.json`（连接、供应商、路由）、`master.key`（AES-256-GCM 主密钥）、`known_hosts`、`audit/command-audit.jsonl`（AI 命令审计） |
-| Android | 应用私有目录 `files/lshell-data/` | 同上；卸载应用即清除。当前版本审计查看界面先在桌面端提供 |
+| Windows 桌面端 | 新目录 `C:\Users\<你>\.scterm\`（即 `~/.scterm`）；首次启动时若存在旧 `~/.lshell`，会复制关键文件到新目录，旧目录保留 | `scterm.json`（连接、供应商、路由）、`master.key`（AES-256-GCM 主密钥）、`known_hosts`、`audit/command-audit.jsonl`（AI 命令审计）；迁移前旧文件名为 `lshell.json` |
+| Android | 新包应用私有目录 `files/scterm-data/`；旧包 `com.lshell.android` 的 `files/lshell-data/` 受沙箱保护，不能由新包直接读取 | 同上；卸载应用即清除。请通过连接导出/导入迁移。当前版本审计查看界面先在桌面端提供 |
 
-- 连接密码、私钥口令与供应商 API Key 均以 `enc:v1:<Base64>` 密文形式保存在 `lshell.json` 中，不保存明文。
+- 连接密码、私钥口令与供应商 API Key 均以 `enc:v1:<Base64>` 密文形式保存在 `scterm.json` 中，不保存明文。
 - `master.key` 是 32 字节随机主密钥，首次使用时自动生成。**请勿泄露或随意删除**；丢失后已保存的密码与 API Key 将无法解密，需要重新填写。
-- 备份桌面端数据：退出 Smartchat Term 后复制整个 `~/.lshell` 目录即可；恢复时先退出 Smartchat Term，再覆盖回同一目录。
+- 备份桌面端数据：退出 Smartchat Term 后复制整个 `~/.scterm` 目录即可；恢复时先退出 Smartchat Term，再覆盖回同一目录。
 - 更新供应商/连接时密钥字段语义：留空（`null`）保留原值，传入空字符串 `""` 清除，非空字符串替换。
 - 主机密钥策略：默认“首次信任”会自动记录到 `known_hosts`；如服务器重装导致主机密钥变化，会拒绝连接，需要确认安全后手动从 `known_hosts` 中删除旧记录（或用严格校验策略管理）。
 
@@ -455,13 +456,13 @@ Android 端的配置逻辑与桌面端一致：
 可以，留空或默认都会使用 `22`。
 
 **Q3：导入时提示“这不是 Smartchat Term 连接导出文件”？**
-导入只支持 Smartchat Term 自己的 `lshell-connections` v1 导出文件（格式 ID 沿用旧名）。若文件来自其他工具或格式被修改，会直接拒绝导入；请先在源机器上用「导出」重新生成。
+导入支持 Smartchat Term 的 `scterm-connections` v1 新格式，以及旧版 `lshell-connections` v1 文件。若文件来自其他工具或格式被修改，会直接拒绝导入；请先在源机器上用「导出」重新生成。
 
 **Q4：导入后连接缺少密码？**
 若导出时没有勾选「包含密码等敏感信息」（或文件未加密保存凭据），导入的密码认证连接会缺少密码，连接前请在连接编辑里补全密码。
 
 **Q5：导入的连接在哪里？**
-导入会完整重建导出文件中的目录层级；根级连接位于根目录（在侧边栏搜索框直接搜索名称即可快速定位）。重复连接会被跳过，已有连接不会被覆盖；导入前可先备份 `~/.lshell/lshell.json`。
+导入会完整重建导出文件中的目录层级；根级连接位于根目录（在侧边栏搜索框直接搜索名称即可快速定位）。重复连接会被跳过，已有连接不会被覆盖；导入前可先备份 `~/.scterm/scterm.json`。
 
 **Q6：AI 助手为什么必须连接服务器才能用？**
 AI 需要当前终端会话作为上下文来给出可执行命令；先连接任意一台 SSH 主机，再向 AI 提问。
@@ -475,10 +476,10 @@ AI 需要当前终端会话作为上下文来给出可执行命令；先连接�
 确认当前标签页处于已连接状态，底部 Dock 已展开并停留在“资源看板”；最小化或切到“文件管理”时会暂停看板轮询，避免后台无效采集。看板绑定当前活动终端标签页，切换标签页会自动切换到对应服务器。若提示采集失败，检查服务器是否提供 `/proc` 与 `df` 命令。
 
 **Q9：Android 端下载的文件在哪里？**
-在系统“文件管理 → 下载 → Lshell”目录，或文件管理器里的 `Download/Lshell`。该目录名作为兼容路径保留，避免旧版本导出的文件和脚本失效。
+v0.6.0 起在系统“文件管理 → 下载 → Scterm”目录，或文件管理器里的 `Download/Scterm`；旧版本下载的文件仍保留在 `Download/Lshell`，可手动移动到新目录。
 
 **Q10：想彻底清理本机数据？**
-Windows：退出 Smartchat Term 后删除 `~/.lshell`。Android：在系统设置中清除应用数据或卸载应用。
+Windows：退出 Smartchat Term 后删除 `~/.scterm`；若要同时清理迁移前备份，再删除 `~/.lshell`。Android：在系统设置中清除对应应用数据或卸载应用；旧包 `com.lshell.android` 与新包 `com.scterm.android` 需分别清理。
 
 ---
 

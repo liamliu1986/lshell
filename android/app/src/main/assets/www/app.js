@@ -29,13 +29,18 @@ window.__nativeResult = function (id, json) {
     }
 };
 
+function nativeBridge() {
+    return window.SctermNative || window.LshellNative;
+}
+
 function call(method, payload) {
     return new Promise((resolve, reject) => {
+        const bridge = nativeBridge();
+        if (!bridge) throw new Error('原生桥接不可用');
         const id = 'req_' + (++reqSeq) + '_' + Date.now();
         pending.set(id, { resolve, reject });
         try {
-            if (!window.LshellNative) throw new Error('原生桥接不可用');
-            window.LshellNative.invoke(id, method, JSON.stringify(payload || {}));
+            bridge.invoke(id, method, JSON.stringify(payload || {}));
         } catch (e) {
             pending.delete(id);
             reject(e);
@@ -337,12 +342,12 @@ function openExportDialog() {
         '<div class="modal-head"><div class="modal-title">导出连接</div>' +
         '<button class="icon-btn" data-modal-close>✕</button></div>' +
         '<div class="modal-body">' +
-        '<div class="modal-msg">将所有连接与目录导出为 Smartchat Term 导出文件（JSON，内部格式仍兼容 lshell-connections），可在本机或其他电脑导入。</div>' +
+        '<div class="modal-msg">将所有连接与目录导出为 Smartchat Term 导出文件（JSON，格式为 scterm-connections；新版也可导入旧版 lshell-connections 文件），可在本机或其他电脑导入。</div>' +
         '<label class="form-check"><input type="checkbox" id="ex-secrets"> 包含密码等敏感信息（需设置导出密码，导出后加密保存）</label>' +
         '<input id="ex-pass" class="form-input" type="password" placeholder="导出密码（至少 4 位）" autocomplete="off">' +
         '</div>' +
         '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
-        '<button class="btn primary" id="ex-ok">选择位置并导出</button></div>'
+        '<button class="btn primary" id="ex-ok">导出连接</button></div>'
     );
     $('#ex-ok').addEventListener('click', async () => {
         const include = $('#ex-secrets').checked;
@@ -506,7 +511,7 @@ function attachTerminal(info, conn) {
 
     const term = new Terminal({
         cursorBlink: true,
-        fontFamily: "'Lshell Nerd Mono','JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
+        fontFamily: "'Scterm Nerd Mono','JetBrains Mono','Sarasa Mono SC','Noto Sans Mono CJK SC','SFMono-Regular',Consolas,monospace",
         fontSize: state.termFontSize,
         lineHeight: 1.25,
         scrollback: 3000,
@@ -524,11 +529,11 @@ function attachTerminal(info, conn) {
 
     term.onData(data => {
         if (!state.active || state.active.sessionId !== info.id) return;
-        try { window.LshellNative.termInput(info.id, data); } catch (e) { /* ignore */ }
+        try { nativeBridge().termInput(info.id, data); } catch (e) { /* ignore */ }
         onTerminalInputData(data);
     });
     term.onResize(size => {
-        try { window.LshellNative.termResize(info.id, size.cols, size.rows); } catch (e) { /* ignore */ }
+        try { nativeBridge().termResize(info.id, size.cols, size.rows); } catch (e) { /* ignore */ }
     });
 
     const buffered = state.termBuffers.get(info.id);
@@ -551,7 +556,7 @@ function attachTerminal(info, conn) {
     setTimeout(resizeTerminal, 120);
     // Re-measure once the bundled Nerd Font has finished loading so glyphs get the right cell width.
     if (document.fonts && document.fonts.load) {
-        document.fonts.load('13px "Lshell Nerd Mono"').then(() => {
+        document.fonts.load('13px "Scterm Nerd Mono"').then(() => {
             if (state.active && state.active.sessionId === info.id) resizeTerminal();
         }).catch(() => {});
     }
@@ -982,7 +987,7 @@ function fillCompletionSuffix(suffix) {
     hideTerminalCompletion();
     clearCompletionIdle();
     try {
-        window.LshellNative.termInput(sid, suffix);
+        nativeBridge().termInput(sid, suffix);
     } catch (e) {
         toast('填入补全失败：' + (e.message || e), 'error');
         return;
@@ -1857,7 +1862,7 @@ function renderRoutingTab(body) {
         '</div>' +
         '<div class="form-error" id="rt-error"></div>' +
         '<div class="settings-foot"><button class="btn primary" id="rt-save" type="button">保存路由设置</button></div>' +
-        '<div class="settings-note">配置文件位置：应用私有目录下的 lshell.json（或桌面端 ~/.lshell 目录）。</div>';
+        '<div class="settings-note">配置文件位置：应用私有目录下的 scterm.json（或桌面端 ~/.scterm 目录）。</div>';
 
     const fillDatalist = (providerId, datalistId) => {
         const p = providers.find(x => x.id === providerId);
@@ -2371,10 +2376,10 @@ function unknownCommandRisk() {
 
 function assessCommandRisk(command) {
     try {
-        if (!window.LshellNative || !window.LshellNative.assessCommandRisk) {
+        if (!nativeBridge() || !nativeBridge().assessCommandRisk) {
             return unknownCommandRisk();
         }
-        const raw = window.LshellNative.assessCommandRisk(command);
+        const raw = nativeBridge().assessCommandRisk(command);
         const risk = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (!risk || !/^L[0-4]$/.test(risk.level || '')) return unknownCommandRisk();
         return {
@@ -2630,8 +2635,8 @@ function copyChatText(text, successMessage) {
         return;
     }
     try {
-        if (window.LshellNative && typeof window.LshellNative.copyChatText === 'function') {
-            window.LshellNative.copyChatText(value);
+        if (nativeBridge() && typeof nativeBridge().copyChatText === 'function') {
+            nativeBridge().copyChatText(value);
             return;
         }
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -2675,8 +2680,8 @@ function exportAiChat() {
     }
     const markdown = buildAiMarkdown(ai.entries, ai.history);
     try {
-        if (window.LshellNative && typeof window.LshellNative.exportChatMarkdown === 'function') {
-            window.LshellNative.exportChatMarkdown(markdown);
+        if (nativeBridge() && typeof nativeBridge().exportChatMarkdown === 'function') {
+            nativeBridge().exportChatMarkdown(markdown);
             toast('请选择 Markdown 文件的保存位置');
             return;
         }
@@ -3857,8 +3862,8 @@ if (typeof document !== 'undefined') {
         showWelcome();
         const preload = (document.fonts && document.fonts.load)
             ? Promise.all([
-                document.fonts.load('13px "Lshell Nerd Mono"'),
-                document.fonts.load('700 13px "Lshell Nerd Mono"')
+                document.fonts.load('13px "Scterm Nerd Mono"'),
+                document.fonts.load('700 13px "Scterm Nerd Mono"')
             ]).catch(() => {})
             : Promise.resolve();
         preload.then(loadAll).then(() => {

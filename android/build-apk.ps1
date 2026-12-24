@@ -8,9 +8,9 @@ $appGradle = Join-Path $PSScriptRoot 'app\build.gradle.kts'
 
 # ---- Version -------------------------------------------------------------------------------
 $gradleText = Get-Content $appGradle -Raw -Encoding utf8
-$m = [regex]::Match($gradleText, 'lshellVersion\s*=\s*"([^"]+)"')
+$m = [regex]::Match($gradleText, 'sctermVersion\s*=\s*"([^"]+)"')
 $version = if ($m.Success) { $m.Groups[1].Value } else { '0.1.0' }
-Write-Host "Lshell Android version: $version"
+Write-Host "Scterm Android version: $version"
 
 # ---- Toolchain -----------------------------------------------------------------------------
 if (-not $env:JAVA_HOME) {
@@ -39,31 +39,50 @@ if (-not (Test-Path $localProps)) {
 
 # ---- Release signing -----------------------------------------------------------------------
 if (-not $Debug) {
-    $signDir = if ($env:LSHELL_SIGNING_DIR) { $env:LSHELL_SIGNING_DIR } else { Join-Path $env:USERPROFILE '.lshell-android' }
-    $keyFile = if ($env:LSHELL_KEYSTORE) { $env:LSHELL_KEYSTORE } else { Join-Path $signDir 'lshell-release.jks' }
+    $signDir = if ($env:SCTERM_SIGNING_DIR) {
+        $env:SCTERM_SIGNING_DIR
+    } elseif ($env:LSHELL_SIGNING_DIR) {
+        $env:LSHELL_SIGNING_DIR
+    } else {
+        $legacyDir = Join-Path $env:USERPROFILE '.lshell-android'
+        if (Test-Path $legacyDir) { $legacyDir } else { Join-Path $env:USERPROFILE '.scterm-android' }
+    }
+    $keyFile = if ($env:SCTERM_KEYSTORE) {
+        $env:SCTERM_KEYSTORE
+    } elseif ($env:LSHELL_KEYSTORE) {
+        $env:LSHELL_KEYSTORE
+    } else {
+        $newKey = Join-Path $signDir 'scterm-release.jks'
+        $legacyKey = Join-Path $signDir 'lshell-release.jks'
+        if (Test-Path $legacyKey) { $legacyKey } else { $newKey }
+    }
     $propsFile = Join-Path $signDir 'keystore.properties'
-    if (-not $env:LSHELL_KEYSTORE -and -not (Test-Path $keyFile)) {
+    if (-not $env:SCTERM_KEYSTORE -and -not $env:LSHELL_KEYSTORE -and -not (Test-Path $keyFile)) {
         New-Item -ItemType Directory -Force $signDir | Out-Null
         & (Join-Path $env:JAVA_HOME 'bin\keytool.exe') -genkeypair -v `
-            -keystore $keyFile -alias lshell -keyalg RSA -keysize 2048 -validity 10000 `
-            -storepass 'lshell-signing' -keypass 'lshell-signing' `
-            -dname 'CN=Lshell, OU=Lshell, O=Lshell, L=Local, ST=Local, C=CN' 2>&1 | Out-Null
+            -keystore $keyFile -alias scterm -keyalg RSA -keysize 2048 -validity 10000 `
+            -storepass 'scterm-signing' -keypass 'scterm-signing' `
+            -dname 'CN=Scterm, OU=Scterm, O=Scterm, L=Local, ST=Local, C=CN' 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw '生成 release 签名密钥失败（keytool）。' }
-        "storePassword=lshell-signing`nkeyAlias=lshell`nkeyPassword=lshell-signing" | Set-Content -Path $propsFile -Encoding ascii
+        "storePassword=scterm-signing`nkeyAlias=scterm`nkeyPassword=scterm-signing" | Set-Content -Path $propsFile -Encoding ascii
         Write-Host "已生成本机 release 签名密钥：$keyFile（请妥善保存，后续升级 APK 必须使用同一密钥）"
     }
-    $env:LSHELL_KEYSTORE = $keyFile
-    if (-not $env:LSHELL_KEYSTORE_PASSWORD) {
-        $env:LSHELL_KEYSTORE_PASSWORD = 'lshell-signing'
-        $env:LSHELL_KEY_ALIAS = 'lshell'
-        $env:LSHELL_KEY_PASSWORD = 'lshell-signing'
+    $env:SCTERM_KEYSTORE = $keyFile
+    if (-not $env:SCTERM_KEYSTORE_PASSWORD -and -not $env:LSHELL_KEYSTORE_PASSWORD) {
+        $env:SCTERM_KEYSTORE_PASSWORD = 'scterm-signing'
+        $env:SCTERM_KEY_ALIAS = 'scterm'
+        $env:SCTERM_KEY_PASSWORD = 'scterm-signing'
         if (Test-Path $propsFile) {
             Get-Content $propsFile | ForEach-Object {
-                if ($_ -match '^storePassword=(.*)$') { $env:LSHELL_KEYSTORE_PASSWORD = $Matches[1] }
-                elseif ($_ -match '^keyAlias=(.*)$') { $env:LSHELL_KEY_ALIAS = $Matches[1] }
-                elseif ($_ -match '^keyPassword=(.*)$') { $env:LSHELL_KEY_PASSWORD = $Matches[1] }
+                if ($_ -match '^storePassword=(.*)$') { $env:SCTERM_KEYSTORE_PASSWORD = $Matches[1] }
+                elseif ($_ -match '^keyAlias=(.*)$') { $env:SCTERM_KEY_ALIAS = $Matches[1] }
+                elseif ($_ -match '^keyPassword=(.*)$') { $env:SCTERM_KEY_PASSWORD = $Matches[1] }
             }
         }
+    } elseif (-not $env:SCTERM_KEYSTORE_PASSWORD) {
+        $env:SCTERM_KEYSTORE_PASSWORD = $env:LSHELL_KEYSTORE_PASSWORD
+        $env:SCTERM_KEY_ALIAS = if ($env:LSHELL_KEY_ALIAS) { $env:LSHELL_KEY_ALIAS } else { 'lshell' }
+        $env:SCTERM_KEY_PASSWORD = if ($env:LSHELL_KEY_PASSWORD) { $env:LSHELL_KEY_PASSWORD } else { $env:LSHELL_KEYSTORE_PASSWORD }
     }
 }
 
@@ -82,14 +101,14 @@ if ($Debug) {
 } else {
     $apk = Join-Path $PSScriptRoot 'app\build\outputs\apk\release\app-release.apk'
     if (-not (Test-Path $apk)) {
-        throw "未找到已签名的 release APK：$apk。请检查签名配置（LSHELL_KEYSTORE 等环境变量）。"
+        throw "未找到已签名的 release APK：$apk。请检查签名配置（SCTERM_KEYSTORE 等环境变量）。"
     }
 }
 
 $distDir = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
 $suffix = if ($Debug) { '-debug' } else { '' }
-$dest = Join-Path $distDir "Lshell-Android-$version$suffix.apk"
+$dest = Join-Path $distDir "Scterm-Android-$version$suffix.apk"
 Copy-Item $apk $dest -Force
 $info = Get-Item $dest
 Write-Host ("APK 已生成：{0}（{1:N1} MB）" -f $info.FullName, ($info.Length / 1MB))

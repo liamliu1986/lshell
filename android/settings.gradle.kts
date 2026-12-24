@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LshellAndroid"
+rootProject.name = "SctermAndroid"
 include(":app")

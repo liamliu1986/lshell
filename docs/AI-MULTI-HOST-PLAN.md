@@ -100,7 +100,7 @@
 - 在 MuMu Android 15（1080×1920）覆盖安装 0.3.0/0.3.1，保留原有连接和供应商配置；仅使用临时 `ANDROID-E2E` 本机 SSH 容器与 `E2E-Temp` 假 AI 服务，未操作现有 WS/WS-AI 服务器。
 - 真实 SSH 命令审批、执行、后续对话和目标绑定通过；“复制命令”提示、结果复制到系统剪贴板并粘贴回输入框、结果文字长按系统选择菜单均通过。粘贴多行结果只进入输入框，不会误发送。
 - 全局提示词和连接规则经保存、重启后仍存在，最新请求的 system 消息分别包含两个 `<custom_rules>` 段；验收后已清除临时全局提示词并删除临时连接、供应商。
-- SAF 导出在该模拟器的 Downloads 提供方上暴露兼容性问题：选择器返回 `raw:` 文档 URI，但不授予可写权限，0.3.0 会留下 0 字节文件。0.3.1 已增加 `raw:` 路径解析、写入后逐字节读回校验、MediaStore `下载/Lshell` 兜底，并在兜底失败时清理未发布的 MediaStore 临时项；连接 JSON 与 AI Markdown 共用该路径。
+- SAF 导出在该模拟器的 Downloads 提供方上暴露兼容性问题：选择器返回 `raw:` 文档 URI，但不授予可写权限，0.3.0 会留下 0 字节文件。0.3.1 已增加 `raw:` 路径解析、写入后逐字节读回校验、MediaStore `下载/Scterm` 兜底，并在兜底失败时清理未发布的 MediaStore 临时项；连接 JSON 与 AI Markdown 共用该路径。
 - 0.3.1 复测 AI Markdown 和连接 JSON 均原位写入成功并读回完整内容；Markdown 含目标、命令、退出码、耗时和“实际接收输出”，不含按钮文字。JSON 的 `format`/`version`/`source` 正确，原有连接完整保留。
 - 补验发现 `@` 补全候选打开时 `Shift+Enter` 会误选候选，已修复为换行；MuMu 实测 `@ANDROID-E2E` 与第二行文本并存且未发送，Node 回归测试通过。
 - 模拟器交互验收不能替代所有品牌实体设备的 SAF 差异测试；后续如发现其他 DocumentsProvider 兼容性问题，继续按“完整校验后才算导出成功”处理。
@@ -117,14 +117,14 @@
 - 真机确认原 AI 命令包装使用 `echo`、`printf`、`$?`，华为 VRP 会将其视为无法识别的命令；华为还会拒绝在活动交互 Shell 旁额外打开 `exec` 通道。改为按建连时的同一目标快照建立临时 SSH 执行连接，通过独立 `exec` 通道运行，完成即断开，不向交互终端注入脚本，也不随待审批期间的连接编辑改发其他主机。
 - H3C Comware 7 仅提供 `ssh-rsa` 主机密钥算法。只在首次连接明确出现 `server_host_key` 协商失败且服务器提案为 `ssh-rsa` 时启用该算法，仍执行原有 known-hosts 校验，不作为其他协商失败的通用回退。
 - SSH 通道正常关闭但未提供退出码时，以 `-1` 表示“未知”，桌面和 Android 显示“已结束 · 退出码未知”，不再误报 `exit -1` 失败或把它当成执行成功；AI 历史记录写为 `exit code: unknown`。
-- 已在华为 S6730、H3C S6520 上通过 Lshell 实际连接与执行服务读取 `display version`；华为退出码未知、H3C exit 0 均符合预期。桌面 101 项测试、Android Java 17 release 编译及 JavaScript 回归通过。
+- 已在华为 S6730、H3C S6520 上通过 Scterm 实际连接与执行服务读取 `display version`；华为退出码未知、H3C exit 0 均符合预期。桌面 101 项测试、Android Java 17 release 编译及 JavaScript 回归通过。
 
 **阶段二 2.1 与审批风险提示（2026-12-23）**
 
 - 新增共享 `CommandRiskAnalyzer`，按 L0–L4 给出级别、中文原因、命中规则及复合命令标记；未知命令、空命令、无法确认的容器/Ceph/systemctl 子命令均升级到至少 L2。覆盖提权、远程脚本管道、命令替换、重定向、`find -delete/-exec`、`xargs`、`sed -i`、`awk system()`、权限/服务/包管理/防火墙/存储变更及关键路径删除等场景。
 - 桌面和 Android 审批卡片均显示风险级别与最多三条原因，并明确“仅作辅助判断、仍需人工批准”。L4 点击执行后必须在原目标之外再次核对并确认；取消二次确认不会改变原待审批状态。Android 原生同步提供同一 Java 分析结果，桥接缺失或分析异常时回退为 L2 未知操作，WebView 文本经过 HTML 转义。
 - 新增 64 个风险分析参数化/边界测试及 Android 风险卡片纯函数回归；桌面全部 165 项参数化测试用例无失败，Android release Java 17 编译和 JavaScript 回归通过。
-- 已在 MuMu Android 15（1080×1920）通过真实 WebView 与触摸操作验收：`df -h` 显示 L0，`mkfs.ext4 /dev/lshell-e2e-no-such-disk` 显示 L4；L4 首次点击执行只弹出二次确认，取消后保持待批准且未执行；再次确认后才执行，测试命令因设备不存在返回明确 exit 1。`df -h` 返回 exit 0 和实际磁盘输出，两条结果均绑定原 `ANDROID-RISK-E2E` 会话，AI 随后收到工具结果并续聊。验收使用一次性本机 SSH 容器和假 AI，未操作既有 WS/WS-AI 服务器；临时连接、供应商、路由、端口转发和容器已清理，既有连接保留。临时 WebView 调试开关在验收后已移除，不进入正式包。
+- 已在 MuMu Android 15（1080×1920）通过真实 WebView 与触摸操作验收：`df -h` 显示 L0，`mkfs.ext4 /dev/scterm-e2e-no-such-disk` 显示 L4；L4 首次点击执行只弹出二次确认，取消后保持待批准且未执行；再次确认后才执行，测试命令因设备不存在返回明确 exit 1。`df -h` 返回 exit 0 和实际磁盘输出，两条结果均绑定原 `ANDROID-RISK-E2E` 会话，AI 随后收到工具结果并续聊。验收使用一次性本机 SSH 容器和假 AI，未操作既有 WS/WS-AI 服务器；临时连接、供应商、路由、端口转发和容器已清理，既有连接保留。临时 WebView 调试开关在验收后已移除，不进入正式包。
 - 本次没有启用自动只读执行、“本任务允许同类命令”、按连接策略或审计导出；所有命令仍逐条人工批准。启发式分析不能证明命令安全，也不能识别所有混淆、数据库或网络设备专有命令，最终仍需核对完整命令与目标。
 
 **连接目录默认折叠（v0.4.1，2026-12-23）**
@@ -135,7 +135,7 @@
 **修复桌面应用内版本显示与更新判断（v0.4.2，2026-12-23）**
 
 - v0.4.0 / v0.4.1 发版时漏改独立的 `UpdateSupport.CURRENT_VERSION`，导致 Windows 安装包文件版本已更新，侧栏、更新对话框和“已是最新版本”提示仍使用 0.3.2，并会反复提示更新。v0.4.2 将该常量与 Maven、Android `versionName` 同步为 0.4.2，Android `versionCode` 为 17。
-- 新增发版一致性测试，直接核对 `UpdateSupport.CURRENT_VERSION`、`pom.xml` 与 Android `lshellVersion`，避免再次漏改。Android 运行时仍优先读取系统 `PackageManager` 的实际 `versionName`。
+- 新增发版一致性测试，直接核对 `UpdateSupport.CURRENT_VERSION`、`pom.xml` 与 Android `sctermVersion`，避免再次漏改。Android 运行时仍优先读取系统 `PackageManager` 的实际 `versionName`。
 
 **修复新建连接窗口布局（v0.4.3，2026-12-24）**
 
@@ -242,7 +242,15 @@
 - 桌面端保存当前 AI `SwingWorker` 引用，等待模型响应时输入框右侧按钮切换为红色 ×，可中断本地等待；等待审批时支持单条“取消”和输入框 × 一键取消整批未批准命令。取消后不自动调用 AI 总结，已取消的工具应答仍保留在当前内存会话中，避免后续请求缺少对应的 `tool_call_id` 消息。
 - Android 端同步实现纯状态判断、红色停止按钮、单条取消和整批取消；取消事件复用审计 `CANCELLED` 状态，不记录远程输出正文。
 - 已批准并进入 SSH `exec` 的命令目前没有可安全取消的 channel/进程句柄，双端均禁用执行中取消并明确提示“远程执行结束前不能从输入框取消”；这不是远程进程终止保证。后续如需真正停止，应扩展 SSH exec channel 的中断/断开能力，并在界面明确该操作可能导致远端命令继续运行或产生不完整结果。
-- 用户可见品牌改为 **Smartchat Term（SCterm）**，许可证改为 **MITNC-1.0**，版权署名为 **Smartchat Studio**。`com.lshell` / `com.lshell.android`、`~/.lshell`、`LSHELL_*`、Windows AppId、`Lshell.exe`、`Lshell-Setup-*` / `Lshell-Android-*`、GitHub 仓库地址和 `lshell-connections` 格式 ID 保持兼容。
+- 用户可见品牌改为 **Smartchat Term（SCterm）**，许可证改为 **MITNC-1.0**，版权署名为 **Smartchat Studio**。当时 `com.lshell` / `com.lshell.android`、`~/.lshell`、`LSHELL_*`、Windows AppId、`Lshell.exe`、`Lshell-Setup-*` / `Lshell-Android-*` 和 `lshell-connections` 格式 ID 保持兼容。
+
+**v0.6.0 全量技术标识迁移说明（2026-12-24）**：
+
+- Java 包名迁移到 `com.scterm`，主类为 `com.scterm.SctermApplication`；Windows 应用镜像、exe、jar、安装器脚本和新资产前缀改为 `Scterm`。
+- 桌面默认数据目录迁移到 `~/.scterm`，新配置键为 `scterm.*` / `SCTERM_*`；保留旧 `lshell.*` / `LSHELL_*` 回退，并在首次启动时复制旧 `~/.lshell` 的 `lshell.json`、`master.key`、`known_hosts` 和审计文件，旧目录不删除。
+- Windows 安装器沿用原 AppId，支持从 0.4.x/0.5.x 原地升级；全新安装使用 `Programs\Scterm`，同 AppId 升级会沿用注册表记录的旧 `Programs\Lshell` 目录，并在复制前清理旧 `app/`、`runtime/`、旧 exe/快捷方式。发布同时提供同内容 `Lshell-Setup-0.6.0.exe` 别名，供旧版内置更新器发现。
+- Android `applicationId` / namespace 改为 `com.scterm.android`，签名证书沿用同一 keystore；由于 Android 沙箱不允许新包读取旧包私有数据，旧用户需先导出 `lshell-connections` 文件，再在新包导入。WebView 同时注册 `SctermNative` 与旧 `LshellNative` 桥名；Android 不发布旧包名更新别名，避免误把跨包安装当作覆盖升级。
+- 新导出格式为 `scterm-connections`，导入仍接受旧 `lshell-connections`；更新器资产正则同时识别 `Scterm-*` 与历史 `Lshell-*` 资产，双资产并存时优先选择 `Scterm-*`。
 
 ---
 
@@ -347,7 +355,7 @@
 2. 桌面端与 Android 端共享的 Java 代码保持既定 Java 17 兼容约束和序列化约定。
 3. 正常流程、断开连接、超时、拒绝、配置缺失和旧数据升级均有测试或手工验收记录。
 4. `.\mvnw.cmd clean package`、`.\android\build-apk.ps1` 通过；涉及安装包时再运行 `.\installer\build-installer.ps1 -SkipJar`。
-5. 更新 README、`docs/GUIDE.md` 和必要的版本号；发布时必须同步 `pom.xml`、`android/app/build.gradle.kts` 的 `lshellVersion` / `versionCode`，以及 `UpdateSupport.CURRENT_VERSION`，并通过发版一致性测试。
+5. 更新 README、`docs/GUIDE.md` 和必要的版本号；发布时必须同步 `pom.xml`、`android/app/build.gradle.kts` 的 `sctermVersion` / `versionCode`，以及 `UpdateSupport.CURRENT_VERSION`，并通过发版一致性测试。
 6. 如发布版本，提交并推送代码，上传 Windows 安装包与 Android APK，核对 Release 资产后清理新构建的 `dist` 文件。
 7. 用户已于 2026-12-24 明确授权：后续修复版本在完整测试、构建、签名和资产哈希回读通过后可自主发布，无需逐次确认；Release Notes 必须用中文写清修复内容、验证范围、已知限制和双端 SHA-256。
 

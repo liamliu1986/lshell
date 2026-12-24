@@ -8,18 +8,18 @@ const {
 // The WebView bridge is synchronous and local. Missing or broken analysis must
 // fail closed rather than making a command look safe.
 {
-    delete global.window.LshellNative;
+    delete global.window.SctermNative;
     const fallback = assessCommandRisk('df -h');
     assert.equal(fallback.level, 'L2');
     assert.equal(fallback.requiresExtraConfirmation, false);
     assert.match(toolRiskHtml({ risk: fallback }), /风险 L2/);
 
-    global.window.LshellNative = {
+    global.window.SctermNative = {
         assessCommandRisk() { return '{not valid json'; }
     };
     assert.equal(assessCommandRisk('df -h').level, 'L2');
 
-    global.window.LshellNative = {
+    global.window.SctermNative = {
         assessCommandRisk() { return JSON.stringify({ level: 'L4', label: '破坏性风险', reasons: ['删除 /'] }); }
     };
     const critical = assessCommandRisk('rm -rf /');

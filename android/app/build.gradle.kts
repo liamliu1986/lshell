@@ -5,11 +5,11 @@ plugins {
     id("com.android.application")
 }
 
-val lshellVersion = "0.5.0"
+val sctermVersion = "0.6.0"
 // Optional overrides used when producing a test build (e.g. an older versionName to verify the updater).
-val effectiveVersion = (project.findProperty("lshellVersionOverride") as String?) ?: lshellVersion
-val effectiveVersionCode = (project.findProperty("lshellVersionCodeOverride") as String?)?.toInt() ?: 25
-val keystorePath = System.getenv("LSHELL_KEYSTORE")
+val effectiveVersion = (project.findProperty("sctermVersionOverride") as String?) ?: sctermVersion
+val effectiveVersionCode = (project.findProperty("sctermVersionCodeOverride") as String?)?.toInt() ?: 26
+val keystorePath = System.getenv("SCTERM_KEYSTORE")
 
 // Android counterpart of the desktop application. Shared core sources (models,
 // DTOs, crypto/store, connections/providers, AI clients & service, shell command
@@ -19,37 +19,37 @@ val generatedSharedDir = layout.buildDirectory.dir("generated/shared-java")
 val syncSharedSources = tasks.register<Sync>("syncSharedSources") {
     from(sharedJavaDir) {
         include(
-            "com/lshell/audit/**",
-            "com/lshell/common/**",
-            "com/lshell/config/**",
-            "com/lshell/dto/**",
-            "com/lshell/model/**",
-            "com/lshell/security/**",
-            "com/lshell/store/**",
-            "com/lshell/service/**",
-            "com/lshell/update/UpdateSupport.java",
-            "com/lshell/monitor/**",
-            "com/lshell/ssh/KnownHostsRepository.java",
-            "com/lshell/ssh/SshAlgorithmCompatibility.java",
-            "com/lshell/ssh/ShellCommandCapture.java",
-            "com/lshell/ai/AiClientRegistry.java",
-            "com/lshell/ai/AiPrompts.java",
-            "com/lshell/ai/AiProviderClient.java",
-            "com/lshell/ai/AnthropicClient.java",
-            "com/lshell/ai/AiService.java",
-            "com/lshell/ai/CompletionPostProcessor.java",
-            "com/lshell/ai/OpenAiCompatibleClient.java"
+            "com/scterm/audit/**",
+            "com/scterm/common/**",
+            "com/scterm/config/**",
+            "com/scterm/dto/**",
+            "com/scterm/model/**",
+            "com/scterm/security/**",
+            "com/scterm/store/**",
+            "com/scterm/service/**",
+            "com/scterm/update/UpdateSupport.java",
+            "com/scterm/monitor/**",
+            "com/scterm/ssh/KnownHostsRepository.java",
+            "com/scterm/ssh/SshAlgorithmCompatibility.java",
+            "com/scterm/ssh/ShellCommandCapture.java",
+            "com/scterm/ai/AiClientRegistry.java",
+            "com/scterm/ai/AiPrompts.java",
+            "com/scterm/ai/AiProviderClient.java",
+            "com/scterm/ai/AnthropicClient.java",
+            "com/scterm/ai/AiService.java",
+            "com/scterm/ai/CompletionPostProcessor.java",
+            "com/scterm/ai/OpenAiCompatibleClient.java"
         )
     }
     into(generatedSharedDir)
 }
 
 android {
-    namespace = "com.lshell.android"
+    namespace = "com.scterm.android"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.lshell.android"
+        applicationId = "com.scterm.android"
         minSdk = 26
         targetSdk = 35
         versionCode = effectiveVersionCode
@@ -66,9 +66,9 @@ android {
         if (!keystorePath.isNullOrBlank()) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("LSHELL_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("LSHELL_KEY_ALIAS") ?: "lshell"
-                keyPassword = System.getenv("LSHELL_KEY_PASSWORD") ?: System.getenv("LSHELL_KEYSTORE_PASSWORD")
+                storePassword = System.getenv("SCTERM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SCTERM_KEY_ALIAS") ?: "scterm"
+                keyPassword = System.getenv("SCTERM_KEY_PASSWORD") ?: System.getenv("SCTERM_KEYSTORE_PASSWORD")
             }
         }
     }

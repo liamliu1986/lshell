@@ -2,7 +2,7 @@
 
 Smartchat Term（简称 **SCterm**，原项目名 Lshell）是一个基于 **Java 21 + Swing** 的桌面端（C/S 架构）SSH 工作台，集成了 SSH 连接管理、交互式终端、AI 助手（命令审批后执行）以及终端命令智能补全。所有数据与凭据都保存在本机，不依赖后端服务或浏览器。
 
-> 兼容说明：v0.5.0 起用户可见品牌改为 **Smartchat Term / SCterm**；为保证 0.4.x 可覆盖升级、更新器与已有数据不受影响，代码包名 `com.lshell`、Android `applicationId`、数据目录 `~/.lshell`、环境变量 `LSHELL_*`、安装 AppId、可执行文件名 `Lshell.exe` 以及 Release 资产命名 `Lshell-Setup-*` / `Lshell-Android-*` 暂时保持不变。
+> v0.6.0 起完成技术标识迁移：Java 包名改为 `com.scterm`，桌面数据目录默认使用 `~/.scterm`，环境变量和系统属性优先使用 `SCTERM_*` / `scterm.*`，可执行文件、安装目录和 Release 资产前缀改为 `Scterm`。桌面端保留旧 `LSHELL_*` / `lshell.*` 配置回退，并会在首次启动时把旧 `~/.lshell` 中的配置、主密钥、known_hosts 与审计文件复制到 `~/.scterm`；旧目录不会删除。Windows 安装器沿用原 AppId，可从 0.4.x/0.5.x 原地升级。Android 的 `applicationId` 改为 `com.scterm.android`，系统会视为新应用，不能直接覆盖 `com.lshell.android`；请先在旧版导出连接，再安装新版并导入。旧 `lshell-connections` 导出文件仍可导入。
 
 ## 下载安装
 
@@ -22,7 +22,7 @@ Windows 安装程序（`.exe`）与 Android 安装包（`.apk`）均可在 GitHu
 <img src="docs/images/ai-multi-host.png" alt="AI 多主机会话：命令目标、执行结果、拒绝状态与复制操作" width="420">
 
 - **SSH 连接管理（目录树）**：新增 / 编辑 / 删除连接，支持密码认证与私钥认证（可带私钥口令）；端口留空时默认使用 `22`。
-- **连接导出 / 导入（固定格式）**：左侧栏提供独立的「导出」与「导入」按钮。导出把全部连接与目录写成固定格式的 `lshell-connections` v1 JSON 文件（文件名形如 `lshell-connections-20261218-155943.json`），可勾选「包含密码等敏感信息」并设置导出密码，密码与私钥口令会用 AES-256-GCM（PBKDF2-HMAC-SHA256 派生密钥）加密写入，文件中不出现明文；导入只接受该格式的文件，目录层级与中文目录名完整保留，重复连接自动跳过，未携带密码的连接导入后会提示补全密码。桌面端与 Android 端均支持。
+- **连接导出 / 导入（固定格式）**：左侧栏提供独立的「导出」与「导入」按钮。导出把全部连接与目录写成固定格式的 `scterm-connections` v1 JSON 文件（文件名形如 `scterm-connections-20261224-180000.json`），可勾选「包含密码等敏感信息」并设置导出密码，密码与私钥口令会用 AES-256-GCM（PBKDF2-HMAC-SHA256 派生密钥）加密写入，文件中不出现明文；导入接受新格式以及旧版 `lshell-connections` v1 文件，目录层级与中文目录名完整保留，重复连接自动跳过，未携带密码的连接导入后会提示补全密码。桌面端与 Android 端均支持。
 - **连接目录树**：支持多级目录管理（路径用 `/` 分隔，如 `生产环境/电商/Web`），目录默认折叠，可手动展开 / 折叠，搜索时自动展开匹配路径；支持新建子目录、重命名、删除，删除目录时其中的连接自动移动到上级目录而不会丢失连接；新建或编辑连接时可选择已有目录或直接输入多级路径，保存后自动展开所在目录。桌面端侧边栏与 Android 连接面板均以树形缩进展示。
 - **多标签交互式终端**：基于 JediTerm 的终端模拟器，直接通过 JSch 连接远程 shell，支持多标签页、断线重连与会话状态显示；在终端中按住 `Ctrl` 滚动鼠标滚轮可放大 / 缩小字体，终端行列数会自动重新适配当前窗口大小并通知远程 Shell（Android 外接鼠标同样支持）。
 - **资源看板**：桌面端连接建立后，资源看板与文件管理位于 Console 下方的可最小化、可调高 Dock 中，可边看终端输出边查看指标；看板每 2 秒自动采集并刷新当前会话所在机器的 CPU 使用率与 1/5/15 分钟负载、内存与 Swap、网络实时上下行速率与累计流量、根目录与全部磁盘挂载点使用率。Android 端继续使用独立看板区域；采集命令只读且不会干扰交互式终端。
@@ -60,18 +60,18 @@ Windows（PowerShell / CMD）：
 # 仅运行测试
 .\mvnw.cmd test
 
-# 启动桌面客户端（默认使用当前用户主目录下的 ~/.lshell 作为数据目录）
-java -jar target\lshell.jar
+# 启动桌面客户端（默认使用当前用户主目录下的 ~/.scterm 作为数据目录）
+java -jar target\scterm.jar
 ```
 
 macOS / Linux：
 
 ```bash
 ./mvnw package
-java -jar target/lshell.jar
+java -jar target/scterm.jar
 ```
 
-打包产物为 `target/lshell.jar`（可执行 shade jar，包含全部依赖）。
+打包产物为 `target/scterm.jar`（可执行 shade jar，包含全部依赖）。
 
 ### Windows 安装程序（.exe）
 
@@ -82,13 +82,14 @@ java -jar target/lshell.jar
 .\installer\build-installer.ps1
 ```
 
-脚本会先构建 `target/lshell.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（内部目录仍为 `build/app-image/Lshell`），再用 Inno Setup 编译为单文件安装程序：
+脚本会先构建 `target/scterm.jar`，用 `jpackage` 生成自带精简 Java 运行时的应用镜像（内部目录为 `build/app-image/Scterm`），再用 Inno Setup 编译为单文件安装程序：
 
 ```
-dist\Lshell-Setup-0.5.0.exe
+dist\Scterm-Setup-0.6.0.exe
+dist\Lshell-Setup-0.6.0.exe   # 同内容旧文件名别名，供 0.4.x/0.5.x 更新器识别
 ```
 
-安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。卸载不会删除 `~/.lshell` 中的个人数据。
+安装包特性：中文安装向导、按用户安装（无需管理员权限）、开始菜单与可选桌面快捷方式、自带卸载程序、自动关联应用图标；无需目标机器预装 Java。全新安装默认使用 `Programs\Scterm` 目录；从旧版同 AppId 原地升级时，Inno 会沿用注册表记录的旧安装目录（通常是 `Programs\Lshell`），安装器会先清理旧 `app/`、`runtime/`、旧 exe 与旧快捷方式，再放入 `Scterm.exe`。卸载不会删除 `~/.scterm` 中的个人数据。
 
 ### 配置项
 
@@ -96,17 +97,17 @@ dist\Lshell-Setup-0.5.0.exe
 
 | 系统属性 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `lshell.dataDir` | `LSHELL_DATA_DIR` | `${user.home}/.lshell` | 本地数据目录 |
-| `lshell.connectTimeoutMs` | `LSHELL_CONNECT_TIMEOUT_MS` | `12000` | SSH 连接超时（毫秒） |
-| `lshell.execDefaultTimeoutSeconds` | `LSHELL_EXEC_TIMEOUT_SECONDS` | `60` | AI 批准的命令执行超时（秒），超时会向终端发送 Ctrl+C 中断 |
-| `lshell.updateMirror` | — | `https://gh-proxy.com/,https://ghproxy.net/` | 更新包备用下载镜像前缀（逗号分隔），直连 GitHub 过慢时按顺序尝试；下载后仍会校验 GitHub Release 提供的 SHA-256 |
-| `lshell.updateApiUrl` | — | GitHub Releases API | 仅用于测试/自建镜像的更新检查接口地址 |
+| `scterm.dataDir`（兼容 `lshell.dataDir`） | `SCTERM_DATA_DIR`（兼容 `LSHELL_DATA_DIR`） | `${user.home}/.scterm` | 本地数据目录 |
+| `scterm.connectTimeoutMs`（兼容旧键） | `SCTERM_CONNECT_TIMEOUT_MS`（兼容 `LSHELL_CONNECT_TIMEOUT_MS`） | `12000` | SSH 连接超时（毫秒） |
+| `scterm.execDefaultTimeoutSeconds`（兼容旧键） | `SCTERM_EXEC_TIMEOUT_SECONDS`（兼容 `LSHELL_EXEC_TIMEOUT_SECONDS`） | `60` | AI 批准的命令执行超时（秒），超时会向终端发送 Ctrl+C 中断 |
+| `scterm.updateMirror` | — | `https://gh-proxy.com/,https://ghproxy.net/` | 更新包备用下载镜像前缀（逗号分隔），直连 GitHub 过慢时按顺序尝试；下载后仍会校验 GitHub Release 提供的 SHA-256 |
+| `scterm.updateApiUrl`（兼容 `lshell.updateApiUrl`） | — | GitHub Releases API | 仅用于测试/自建镜像的更新检查接口地址 |
 
 示例：
 
 ```powershell
-$env:LSHELL_DATA_DIR = "D:\lshell-data"
-java -Dfile.encoding=UTF-8 -jar target\lshell.jar
+$env:SCTERM_DATA_DIR = "D:\scterm-data"
+java -Dfile.encoding=UTF-8 -jar target\scterm.jar
 ```
 
 ### Android APK
@@ -126,10 +127,10 @@ java -Dfile.encoding=UTF-8 -jar target\lshell.jar
 .\android\build-apk.ps1
 ```
 
-脚本会生成（首次会自动在本机 `~/.lshell-android` 创建并复用 release 签名密钥）：
+脚本会优先复用 `~/.lshell-android` 中的原有 release 密钥（若存在），否则在 `~/.scterm-android` 创建新密钥；发布新版必须继续使用同一签名密钥：
 
 ```
-dist\Lshell-Android-0.5.0.apk
+dist\Scterm-Android-0.6.0.apk
 ```
 
 最低支持 Android 8.0（API 26）。使用 `-Debug` 可构建调试包。首次使用请在“设置”中配置 AI 供应商（如本地 Ollama 填 `http://<主机>:11434/v1`，API Key 可留空，点击“获取模型”），再到“路由设置”保存对话模型。应用已允许 HTTP 明文流量，便于连接局域网 Ollama 等服务。
@@ -138,23 +139,25 @@ dist\Lshell-Android-0.5.0.apk
 
 ### Windows
 
-1. 双击运行 `Lshell-Setup-x.y.z.exe`，按中文向导完成安装（默认安装到当前用户目录，无需管理员权限）。
-2. 安装完成后可从开始菜单或桌面快捷方式启动 `Smartchat Term`。
-3. 应用启动后会自动检查 GitHub Releases 更新；也可以在左侧栏顶部点击刷新图标手动检查。点击“立即更新”会下载并校验 SHA-256 后启动新版本安装向导，安装完成后重新启动即可。
-4. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.lshell`，如需彻底清理请手动删除该目录。
+1. 双击运行 `Scterm-Setup-x.y.z.exe`（旧版应用内更新可识别同内容的 `Lshell-Setup-x.y.z.exe`），按中文向导完成安装；全新安装默认使用当前用户的 `Programs\Scterm`，无需管理员权限。
+2. 从 0.4.x/0.5.x 升级时沿用同一 Windows AppId；安装目录可能继续显示为旧的 `Programs\Lshell`，但程序入口会更新为 `Scterm.exe`，旧 `Lshell.exe`、旧 jar/runtime 和旧快捷方式会被清理。
+3. 安装完成后可从开始菜单或桌面快捷方式启动 `Smartchat Term`。应用启动后会自动检查 GitHub Releases 更新；也可以在左侧栏顶部点击刷新图标手动检查。点击“立即更新”会下载并校验 SHA-256 后启动新版本安装向导，安装完成后重新启动即可。
+4. 在“设置 → 应用”或安装目录运行 `unins000.exe` 可卸载程序；个人连接与密钥数据保留在 `~/.scterm`，如需彻底清理请手动删除该目录及迁移前的 `~/.lshell`。
 
 ### Android
 
-1. 将 `Lshell-Android-x.y.z.apk` 传到 Android 手机（Android 8.0 及以上），允许“安装未知来源应用”后安装。
-2. 启动后自动检查 GitHub Releases 更新；也可在“设置”面板底部点击“检查更新”。点击“立即更新”会下载并校验 APK，随后调起系统安装程序；首次更新需在系统设置中允许 Smartchat Term“安装未知应用”，授权返回后会自动继续安装。
-3. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
-4. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在应用私有目录，卸载应用即一并清除。
+1. 将 `Scterm-Android-x.y.z.apk` 传到 Android 手机（Android 8.0 及以上），允许“安装未知来源应用”后安装。
+2. v0.6.0 的包名是 `com.scterm.android`，与旧版 `com.lshell.android` 不同，不能覆盖安装；如需保留连接，请先在旧版使用「导出」生成加密或未加密的 `lshell-connections` / `scterm-connections` 文件，再在新版中导入。
+3. v0.6.0 新包启动后会自动检查未来的 `Scterm-*` 更新；也可在“设置”面板底部点击“检查更新”。点击“立即更新”会下载并校验 APK，随后调起系统安装程序；首次更新需在系统设置中允许 Smartchat Term“安装未知应用”，授权返回后会自动继续安装。
+4. 不要依赖旧版 `com.lshell.android` 的应用内更新迁移到新包：系统会把新 `com.scterm.android` 当作另一个应用安装，且不能读取旧包私有数据。请按第 2 步使用导出/导入。
+5. 连接 SSH 主机时请确认“用户名”为远程服务器账号（安卓版不会自动填充本地账号）。
+6. 应用数据（连接、加密密钥、known_hosts、模型配置）仅保存在对应应用私有目录，卸载应用即一并清除。
 
 ## 数据与安全
 
-数据目录默认是 `~/.lshell`（macOS/Linux 下权限受限），包含：
+数据目录默认是 `~/.scterm`（macOS/Linux 下权限受限），包含：
 
-- `lshell.json`：连接、供应商与路由配置。连接密码 / 私钥口令 / 供应商 API Key 均以 `enc:v1:<Base64>` 形式加密存储，不保存明文。
+- `scterm.json`：连接、供应商与路由配置。连接密码 / 私钥口令 / 供应商 API Key 均以 `enc:v1:<Base64>` 形式加密存储，不保存明文。
 - `master.key`：32 字节随机主密钥（AES-256-GCM），首次使用时自动生成。**请勿泄露或随意删除**；若主密钥丢失或更换，已保存的密码与 API Key 将无法解密，需要重新填写。
 - `known_hosts`：本工作区信任的 SSH 主机密钥。
 
@@ -189,14 +192,15 @@ in the Software without restriction, ... （完整条款见 LICENSE）
 3. **AI 助手对话与审批**：右侧 AI 面板在存在已连接的终端会话后可用，可用 `@连接名` 指定目标。发送需求后，AI 会给出带目标标识的命令卡片；点击“执行”后命令通过原会话的独立执行通道运行，结果回传 AI 继续总结；点击“拒绝”则不会执行该命令并把拒绝结果回传 AI；点击“取消”或等待态停止按钮只结束本地等待，不会自动触发 AI 继续总结。若命令已开始远程执行，当前版本不提供伪造的“远程终止”，需等待执行结束或超时。
 4. **终端内 AI 补全**：直接在终端输入命令前缀（例如 `uname -`），停顿 3 秒或按 `Ctrl+Tab`，终端内会浮动显示最多 10 个 AI 预测候选，每个候选包含补全后的命令和一句简短中文说明（该命令的大概意义）；用鼠标点击候选，或按 `↑` / `↓` 选择后按 `Enter`（也可按数字键 `1`–`0`），候选内容只会填入当前终端输入行，不会自动执行；确认无误后按 `Enter` 运行。继续输入或按 `Esc` 可关闭候选列表。
 5. **终端字体缩放**：在终端区域按住 `Ctrl` 并滚动鼠标滚轮，向上滚动放大字体、向下滚动缩小字体（支持 8–32 号）；缩放后终端会自动按新字体重算行列数并适配当前窗口。
-6. **导出 / 导入连接**：点击左侧栏的「导出」按钮可把全部连接与目录保存为 `lshell-connections` v1 JSON 文件；点击「导入」按钮选择该格式的文件即可恢复连接（若文件包含加密的敏感信息，导入时会要求输入导出密码）。
+6. **导出 / 导入连接**：点击左侧栏的「导出」按钮可把全部连接与目录保存为 `scterm-connections` v1 JSON 文件；点击「导入」按钮选择该格式的文件即可恢复连接（若文件包含加密的敏感信息，导入时会要求输入导出密码）。
 
 ## 测试
 
 单元测试位于 `src/test/java`，覆盖：
 
 - `SecretCipher`：AES-256-GCM 加解密、随机 IV、主密钥持久化与错误密钥失败；
-- `ConnectionService` 与 `ConnectionTransferService`：连接校验、密码加密落盘、密钥更新语义与回滚，以及 `lshell-connections` 固定格式的导出 / 导入（含加密敏感信息、密码错误、格式非法、重复跳过）；
+- `ConnectionService` 与 `ConnectionTransferService`：连接校验、密码加密落盘、密钥更新语义与回滚，`scterm-connections` 导出 / 导入、旧 `lshell-connections` 文件兼容（含加密敏感信息、密码错误、格式非法、重复跳过）；
+- `AppPropertiesCompatibilityTest` / `AppStoreMigrationTest`：旧 `LSHELL_*` / `lshell.*` 配置回退，以及旧 `~/.lshell` 工作区到 `~/.scterm` 的一次性复制迁移；
 - `ProviderService`：供应商校验与 URL 规范化、模型合并、API Key 加密、自动路由、路由校验与清理、连接测试与错误翻译；
 - `KnownHostsRepository`：首次信任持久化、严格模式、主机密钥变更拒绝与条目删除；
 - `CompletionPostProcessor` 与 `ShellCommandCapture`：补全后处理、交互式 Shell 中隐藏包装文本、实时输出过滤、退出码与输出解析、超时与截断；
