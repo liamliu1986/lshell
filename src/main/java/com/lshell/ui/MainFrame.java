@@ -72,6 +72,7 @@ public class MainFrame extends JFrame {
         sidebar.setOnImport(this::importConnections);
         sidebar.setOnExport(this::exportConnections);
         sidebar.setOnOpenSettings(this::openSettings);
+        sidebar.setOnOpenAudit(() -> AuditDialog.open(this, context));
         sidebar.setOnOpenLicense(() -> LicenseDialog.open(this));
         sidebar.setOnCheckUpdates(() -> checkForUpdates(true));
         sidebar.setOnCreateFolder(this::createFolder);

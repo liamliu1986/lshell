@@ -50,6 +50,7 @@ public final class ProviderSettingsDialog {
     private final JPanel content = new JPanel(contentCards);
     private final JButton navProviders;
     private final JButton navRouting;
+    private final JButton navAudit;
 
     // Providers tab
     private final ScrollableColumn providerList = new ScrollableColumn();
@@ -107,14 +108,18 @@ public final class ProviderSettingsDialog {
 
         navProviders = navButton("模型供应商", "server", true);
         navRouting = navButton("路由设置", "link", false);
+        navAudit = navButton("命令审计", "shield", false);
         navProviders.addActionListener(e -> showSection("providers"));
         navRouting.addActionListener(e -> {
             showSection("routing");
             loadRouting();
         });
+        navAudit.addActionListener(e -> AuditDialog.open(dialog, context));
         nav.add(navProviders);
         nav.add(Box.createVerticalStrut(4));
         nav.add(navRouting);
+        nav.add(Box.createVerticalStrut(4));
+        nav.add(navAudit);
         nav.add(Box.createVerticalGlue());
         JLabel navHint = new JLabel("<html><div style='width: 148px;'>API Key 与连接密码均使用 AES-256-GCM 加密保存在本机。</div></html>");
         navHint.setFont(Theme.ui(11));

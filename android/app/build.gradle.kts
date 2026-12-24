@@ -5,10 +5,10 @@ plugins {
     id("com.android.application")
 }
 
-val lshellVersion = "0.4.8"
+val lshellVersion = "0.4.9"
 // Optional overrides used when producing a test build (e.g. an older versionName to verify the updater).
 val effectiveVersion = (project.findProperty("lshellVersionOverride") as String?) ?: lshellVersion
-val effectiveVersionCode = (project.findProperty("lshellVersionCodeOverride") as String?)?.toInt() ?: 23
+val effectiveVersionCode = (project.findProperty("lshellVersionCodeOverride") as String?)?.toInt() ?: 24
 val keystorePath = System.getenv("LSHELL_KEYSTORE")
 
 // Android counterpart of the desktop application. Shared core sources (models,
@@ -19,6 +19,7 @@ val generatedSharedDir = layout.buildDirectory.dir("generated/shared-java")
 val syncSharedSources = tasks.register<Sync>("syncSharedSources") {
     from(sharedJavaDir) {
         include(
+            "com/lshell/audit/**",
             "com/lshell/common/**",
             "com/lshell/config/**",
             "com/lshell/dto/**",

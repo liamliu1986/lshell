@@ -2,6 +2,7 @@ package com.lshell.ui;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.lshell.ai.ChatTranscript;
+import com.lshell.audit.AuditRecord;
 import com.lshell.common.ApiException;
 import com.lshell.common.FileIo;
 import com.lshell.dto.AiDtos.ChatContext;
@@ -339,6 +340,13 @@ public class AiChatPanel extends JPanel {
     /** Starts a fresh conversation, discarding in-flight responses from the old one. */
     public void newChat() {
         generation++;
+        for (PendingTool pending : batch) {
+            if (!pending.done && !pending.running) {
+                pending.done = true;
+                recordAudit(pending, pending.approval, "CANCELLED", null, false,
+                        null, 0, false, "用户开始新对话，审批已取消，命令未执行。");
+            }
+        }
         requestInFlight = false;
         awaitingApproval = false;
         executingTool = false;
@@ -831,6 +839,8 @@ public class AiChatPanel extends JPanel {
                 pending.card = new ToolCardView(pending);
                 batch.add(pending);
                 toolHost.add(fullWidth(pending.card, 8, 0));
+                recordAudit(pending, "PENDING", "WAITING_APPROVAL", null,
+                        null, null, null, null, null);
             }
             toolHost.revalidate();
             toolHost.repaint();
@@ -862,11 +872,16 @@ public class AiChatPanel extends JPanel {
         if (pending.done || executingTool || requestInFlight) {
             return;
         }
-        if (pending.risk.requiresExtraConfirmation() && !ConfirmDialog.show(this,
-                "确认执行高风险命令", riskConfirmationMessage(pending),
-                "我已核对，仍要执行", true)) {
-            return;
+        if (pending.risk.requiresExtraConfirmation()) {
+            boolean confirmed = ConfirmDialog.show(this,
+                    "确认执行高风险命令", riskConfirmationMessage(pending),
+                    "我已核对，仍要执行", true);
+            if (!confirmed) {
+                return;
+            }
+            pending.extraConfirmation = true;
         }
+        pending.approval = pending.extraConfirmation ? "APPROVED_EXTRA_CONFIRM" : "APPROVED_ONCE";
         long gen = generation;
         String sessionId = pending.sessionId;
         if (!workspace.hasSession(sessionId)) {
@@ -876,13 +891,17 @@ public class AiChatPanel extends JPanel {
             pending.rawOutput = msg;
             pending.resultError = true;
             pending.card.setResult(false, "执行失败", msg, true, "会话已断开", msg);
+            recordAudit(pending, pending.approval, "SESSION_DISCONNECTED", null,
+                    false, null, 0, false, msg);
             checkBatchComplete();
             return;
 
         }
         executingTool = true;
+        pending.running = true;
         workspace.recordCommand(sessionId, pending.call.command());
         pending.card.setExecuting();
+        recordAudit(pending, pending.approval, "RUNNING", null, null, null, null, null, null);
         // Keep the target terminal visible; command output is shown in the AI card.
         workspace.revealSession(sessionId);
         updateInputState();
@@ -917,10 +936,28 @@ public class AiChatPanel extends JPanel {
             @Override
             protected void done() {
                 if (gen != generation) {
+                    try {
+                        ExecResult staleResult = get();
+                        recordAudit(pending, pending.approval,
+                                staleResult.timedOut() ? "TIMEOUT"
+                                        : ((staleResult.exitCodeKnown() && staleResult.exitCode() != 0)
+                                                ? "FAILED" : "SUCCESS"),
+                                staleResult.exitCodeKnown() ? staleResult.exitCode() : null,
+                                staleResult.exitCodeKnown(), staleResult.durationMs(),
+                                staleResult.output() == null ? 0 : staleResult.output().length(),
+                                staleResult.truncated(), null);
+                    } catch (Exception ignored) {
+                        recordAudit(pending, pending.approval, "EXECUTION_ERROR", null,
+                                false, null, 0, false, "旧对话中的执行结束，但结果已不再显示。");
+                    } finally {
+                        pending.done = true;
+                        pending.running = false;
+                    }
                     return;
                 }
                 executingTool = false;
                 pending.done = true;
+                pending.running = false;
                 try {
                     ExecResult result = get();
                     boolean failed = (result.exitCodeKnown() && result.exitCode() != 0) || result.timedOut();
@@ -942,6 +979,11 @@ public class AiChatPanel extends JPanel {
                     String note = result.timedOut() ? "命令执行超时，已终止。"
                             : (result.truncated() ? "输出过长，接收结果已截断；复制和导出仅包含实际收到的内容。" : null);
                     pending.card.setResult(!failed, badge, displayOutput, failed, note, pending.rawOutput);
+                    recordAudit(pending, pending.approval,
+                            result.timedOut() ? "TIMEOUT" : (failed ? "FAILED" : "SUCCESS"),
+                            result.exitCodeKnown() ? result.exitCode() : null,
+                            result.exitCodeKnown(), result.durationMs(), output.length(),
+                            result.truncated(), null);
                 } catch (Exception ex) {
                     String msg = friendlyError(ex);
                     workspace.appendAiOutput(sessionId,
@@ -950,12 +992,45 @@ public class AiChatPanel extends JPanel {
                     pending.rawOutput = msg;
                     pending.resultError = true;
                     pending.card.setResult(false, "执行失败", msg, true, null, msg);
+                    recordAudit(pending, pending.approval, "EXECUTION_ERROR", null,
+                            false, null, msg.length(), false, msg);
                 }
                 updateInputState();
                 checkBatchComplete();
             }
         };
         worker.execute();
+    }
+
+    private void recordAudit(PendingTool pending, String approval, String status,
+                              Integer exitCode, Boolean exitCodeKnown, Long durationMs,
+                              Integer outputLength, Boolean outputTruncated, String errorMessage) {
+        try {
+            AuditRecord record = new AuditRecord(
+                    "audit_" + UUID.randomUUID().toString().replace("-", ""),
+                    System.currentTimeMillis(),
+                    pending.connectionId,
+                    pending.targetName,
+                    pending.sessionId,
+                    pending.call.id(),
+                    pending.call.command(),
+                    pending.risk.level().name(),
+                    pending.risk.level().label(),
+                    pending.risk.reasons(),
+                    pending.risk.compound(),
+                    approval,
+                    status,
+                    exitCode,
+                    exitCodeKnown,
+                    "TIMEOUT".equals(status),
+                    durationMs,
+                    outputLength,
+                    outputTruncated,
+                    errorMessage);
+            context.audit.recordAsync(record);
+        } catch (RuntimeException ex) {
+            // Audit is a side channel and must never interrupt approval or command execution.
+        }
     }
 
     private void rejectPending(PendingTool pending) {
@@ -967,6 +1042,8 @@ public class AiChatPanel extends JPanel {
         pending.rawOutput = pending.resultContent;
         pending.resultError = true;
         pending.card.setRejected(pending.resultContent);
+        recordAudit(pending, "REJECTED", "REJECTED", null, false,
+                null, pending.resultContent.length(), false, null);
         checkBatchComplete();
     }
 
@@ -1423,8 +1500,12 @@ public class AiChatPanel extends JPanel {
         final String connectionId;
         final String targetName;
         final Assessment risk;
+        final long createdAt = System.currentTimeMillis();
         ToolCardView card;
         boolean done;
+        boolean running;
+        String approval = "PENDING";
+        boolean extraConfirmation;
         String resultContent = "";
         String rawOutput = "";
         boolean resultError;

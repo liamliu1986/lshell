@@ -29,6 +29,8 @@ import com.lshell.ai.AiClientRegistry;
 import com.lshell.ai.AiService;
 import com.lshell.ai.AnthropicClient;
 import com.lshell.ai.OpenAiCompatibleClient;
+import com.lshell.audit.AuditRecord;
+import com.lshell.audit.AuditService;
 import com.lshell.common.ApiException;
 import com.lshell.config.AppProperties;
 import com.lshell.dto.AiDtos.ChatContext;
@@ -98,6 +100,7 @@ public class NativeBridge {
     private final ProviderService providers;
     private final AiService ai;
     private final TerminalSessionManager sessions;
+    private final AuditService audit;
     private final SshClientService sshClient;
     private final SystemMetricsCollector metricsCollector = new SystemMetricsCollector();
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -152,6 +155,7 @@ public class NativeBridge {
         this.sshClient = new SshClientService(properties);
         this.sessions = new TerminalSessionManager(connections, sshClient, properties);
         this.ai = new AiService(store, providers, clients, sessions);
+        this.audit = new AuditService(properties.getDataDir(), mapper);
     }
 
     @JavascriptInterface
@@ -266,6 +270,13 @@ public class NativeBridge {
             }
             case "sessions.list":
                 return sessions.listSessions();
+            case "audit.record":
+                return audit.record(auditRecord(payload));
+            case "audit.list":
+                return audit.query(text(payload, "connectionId"), text(payload, "riskLevel"),
+                        text(payload, "status"), text(payload, "keyword"),
+                        longOrNull(payload, "since"), longOrNull(payload, "until"),
+                        payload.path("limit").asInt(500));
             case "providers.list":
                 return providers.list();
             case "providers.create":
@@ -728,6 +739,45 @@ public class NativeBridge {
     private static String text(JsonNode payload, String field) {
         JsonNode node = payload.get(field);
         return node == null || node.isNull() ? null : node.asText();
+    }
+
+    private static AuditRecord auditRecord(JsonNode payload) {
+        return new AuditRecord(
+                text(payload, "id"),
+                payload.path("timestamp").asLong(0),
+                text(payload, "connectionId"),
+                text(payload, "connectionName"),
+                text(payload, "sessionId"),
+                text(payload, "toolCallId"),
+                text(payload, "command"),
+                text(payload, "riskLevel"),
+                text(payload, "riskLabel"),
+                stringList(payload.get("riskReasons")),
+                payload.path("compound").asBoolean(false),
+                text(payload, "approval"),
+                text(payload, "status"),
+                integerOrNull(payload, "exitCode"),
+                booleanOrNull(payload, "exitCodeKnown"),
+                booleanOrNull(payload, "timedOut"),
+                longOrNull(payload, "durationMs"),
+                integerOrNull(payload, "outputLength"),
+                booleanOrNull(payload, "outputTruncated"),
+                text(payload, "errorMessage"));
+    }
+
+    private static Integer integerOrNull(JsonNode payload, String field) {
+        JsonNode node = payload.get(field);
+        return node == null || node.isNull() || !node.canConvertToInt() ? null : node.asInt();
+    }
+
+    private static Long longOrNull(JsonNode payload, String field) {
+        JsonNode node = payload.get(field);
+        return node == null || node.isNull() || !node.canConvertToLong() ? null : node.asLong();
+    }
+
+    private static Boolean booleanOrNull(JsonNode payload, String field) {
+        JsonNode node = payload.get(field);
+        return node == null || node.isNull() || !node.isBoolean() ? null : node.asBoolean();
     }
 
     private ObjectNode errorNode(String code, String message) {

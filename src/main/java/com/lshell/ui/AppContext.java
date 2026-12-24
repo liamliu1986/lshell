@@ -5,6 +5,7 @@ import com.lshell.ai.AiClientRegistry;
 import com.lshell.ai.AiService;
 import com.lshell.ai.AnthropicClient;
 import com.lshell.ai.OpenAiCompatibleClient;
+import com.lshell.audit.AuditService;
 import com.lshell.config.AppProperties;
 import com.lshell.security.SecretCipher;
 import com.lshell.service.ConnectionService;
@@ -29,10 +30,11 @@ public final class AppContext {
     public final ProviderService providers;
     public final AiService ai;
     public final TerminalSessionManager sessions;
+    public final AuditService audit;
 
     private AppContext(AppProperties properties, ObjectMapper mapper, AppStore store, SecretCipher cipher,
                        ConnectionService connections, ProviderService providers, AiService ai,
-                       TerminalSessionManager sessions) {
+                       TerminalSessionManager sessions, AuditService audit) {
         this.properties = properties;
         this.mapper = mapper;
         this.store = store;
@@ -41,6 +43,7 @@ public final class AppContext {
         this.providers = providers;
         this.ai = ai;
         this.sessions = sessions;
+        this.audit = audit;
     }
 
     public static AppContext create() {
@@ -57,10 +60,12 @@ public final class AppContext {
         SshClientService sshClient = new SshClientService(properties);
         TerminalSessionManager sessions = new TerminalSessionManager(connections, sshClient, properties);
         AiService ai = new AiService(store, providers, clients, sessions);
-        return new AppContext(properties, mapper, store, cipher, connections, providers, ai, sessions);
+        AuditService audit = new AuditService(properties.getDataDir(), mapper);
+        return new AppContext(properties, mapper, store, cipher, connections, providers, ai, sessions, audit);
     }
 
     public void shutdown() {
         sessions.shutdownAll();
+        audit.shutdown();
     }
 }

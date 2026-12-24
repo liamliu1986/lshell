@@ -2697,6 +2697,9 @@ function requestAi(preferredSessionId) {
             ai.pendingEntry = entry;
             ai.pendingSession = sessionId;
             ai.awaitingApproval = true;
+            entry.tools.forEach(tool => recordToolAudit(entry, tool, {
+                approval: 'PENDING', status: 'WAITING_APPROVAL'
+            }));
         }
         updateAiInputState();
         renderAi();
@@ -2719,11 +2722,38 @@ function historyTextFromResult(r) {
     return s;
 }
 
+function auditToolPayload(entry, tool, patch) {
+    const risk = tool.risk || assessCommandRisk(tool.call.command);
+    return Object.assign({
+        timestamp: Date.now(),
+        connectionId: entry.connectionId || null,
+        connectionName: entry.target || null,
+        sessionId: entry.sessionId || null,
+        toolCallId: tool.call.id || null,
+        command: tool.call.command,
+        riskLevel: risk.level || null,
+        riskLabel: risk.label || null,
+        riskReasons: risk.reasons || [],
+        compound: !!risk.compound,
+        approval: tool.approval || 'PENDING',
+        status: tool.status || 'PENDING'
+    }, patch || {});
+}
+
+function recordToolAudit(entry, tool, patch) {
+    try {
+        call('audit.record', auditToolPayload(entry, tool, patch)).catch(() => {});
+    } catch (e) {
+        // Audit writing must never block command approval or chat flow.
+    }
+}
+
 async function executeTool(entry, ti) {
     if (ai.executingTool || ai.requestInFlight) return;
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
     const sessionId = entry.sessionId || ai.pendingSession;
+    const generation = ai.generation;
     const risk = tool.risk || assessCommandRisk(tool.call.command);
     tool.risk = risk;
     if (risk.requiresExtraConfirmation || risk.level === 'L4') {
@@ -2734,7 +2764,11 @@ async function executeTool(entry, ti) {
                 + '\n\n这是额外确认，不是执行授权。请核对完整命令；只有继续确认后才会执行。',
             '我已核对，仍要执行', true);
         if (!approved || tool.status !== 'pending') return;
+        if (generation !== ai.generation) return;
+        tool.extraConfirmation = true;
     }
+    if (generation !== ai.generation) return;
+    tool.approval = tool.extraConfirmation ? 'APPROVED_EXTRA_CONFIRM' : 'APPROVED_ONCE';
     // Return to the bound target terminal; captured output remains in the AI card.
     closePanels();
     if (!liveSessionId() || liveSessionId() !== sessionId) {
@@ -2746,15 +2780,35 @@ async function executeTool(entry, ti) {
             content: '执行失败：' + tool.resultMessage, error: true, target: entry.target,
             sessionId: entry.sessionId, connectionId: entry.connectionId
         });
+        recordToolAudit(entry, tool, {
+            approval: tool.approval || 'APPROVED_ONCE',
+            status: 'SESSION_DISCONNECTED', exitCodeKnown: false, outputLength: tool.resultMessage.length,
+            errorMessage: tool.resultMessage
+        });
         renderAi();
         checkBatchComplete(entry, sessionId);
         return;
     }
     ai.executingTool = true;
     tool.status = 'executing';
+    recordToolAudit(entry, tool, { approval: tool.approval, status: 'RUNNING' });
     updateAiInputState();
     renderAi();
     call('sessions.exec', { sessionId, command: tool.call.command, timeoutSeconds: null }).then(result => {
+        const failed = (exitCodeKnown(result) && result.exitCode !== 0) || result.timedOut;
+        if (generation !== ai.generation) {
+            recordToolAudit(entry, tool, {
+                approval: tool.approval,
+                status: result.timedOut ? 'TIMEOUT' : (failed ? 'FAILED' : 'SUCCESS'),
+                exitCode: exitCodeKnown(result) ? result.exitCode : null,
+                exitCodeKnown: exitCodeKnown(result),
+                timedOut: !!result.timedOut,
+                durationMs: result.durationMs || null,
+                outputLength: result.output ? result.output.length : 0,
+                outputTruncated: !!result.truncated
+            });
+            return;
+        }
         ai.executingTool = false;
         tool.status = 'done';
         tool.result = result;
@@ -2769,10 +2823,30 @@ async function executeTool(entry, ti) {
             state.recentCommands.push(trimmed);
             if (state.recentCommands.length > 50) state.recentCommands.shift();
         }
+        recordToolAudit(entry, tool, {
+            approval: tool.approval,
+            status: result.timedOut ? 'TIMEOUT' : (tool.error ? 'FAILED' : 'SUCCESS'),
+            exitCode: exitCodeKnown(result) ? result.exitCode : null,
+            exitCodeKnown: exitCodeKnown(result),
+            timedOut: !!result.timedOut,
+            durationMs: result.durationMs || null,
+            outputLength: result.output ? result.output.length : 0,
+            outputTruncated: !!result.truncated
+        });
         updateAiInputState();
         renderAi();
         checkBatchComplete(entry, sessionId);
     }).catch(err => {
+        if (generation !== ai.generation) {
+            recordToolAudit(entry, tool, {
+                approval: tool.approval,
+                status: 'EXECUTION_ERROR',
+                exitCodeKnown: false,
+                outputLength: (err && err.message) ? err.message.length : 0,
+                errorMessage: err && err.message ? err.message : '执行失败'
+            });
+            return;
+        }
         ai.executingTool = false;
         tool.status = 'done';
         tool.error = true;
@@ -2781,6 +2855,13 @@ async function executeTool(entry, ti) {
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
             content: '执行失败：' + tool.resultMessage, error: true, target: entry.target,
             sessionId: entry.sessionId, connectionId: entry.connectionId
+        });
+        recordToolAudit(entry, tool, {
+            approval: tool.approval,
+            status: 'EXECUTION_ERROR',
+            exitCodeKnown: false,
+            outputLength: tool.resultMessage ? tool.resultMessage.length : 0,
+            errorMessage: tool.resultMessage
         });
         updateAiInputState();
         renderAi();
@@ -2792,6 +2873,12 @@ function rejectTool(entry, ti) {
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
     tool.status = 'rejected';
+    recordToolAudit(entry, tool, {
+        approval: 'REJECTED',
+        status: 'REJECTED',
+        exitCodeKnown: false,
+        outputLength: '用户拒绝了该命令，命令没有执行。'.length
+    });
     ai.history.push({
         role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
         content: '用户拒绝了该命令，命令没有执行。', error: true, target: entry.target,
@@ -2818,6 +2905,19 @@ function checkBatchComplete(entry, sessionId) {
 
 function newChat() {
     ai.generation++;
+    (ai.entries || []).forEach(entry => {
+        (entry.tools || []).forEach(tool => {
+            if (tool && tool.status === 'pending') {
+                recordToolAudit(entry, tool, {
+                    approval: tool.approval || 'PENDING',
+                    status: 'CANCELLED',
+                    exitCodeKnown: false,
+                    outputLength: '用户开始新对话，审批已取消，命令未执行。'.length,
+                    errorMessage: '用户开始新对话，审批已取消，命令未执行。'
+                });
+            }
+        });
+    });
     ai.history = [];
     ai.entries = [];
     ai.requestInFlight = false;

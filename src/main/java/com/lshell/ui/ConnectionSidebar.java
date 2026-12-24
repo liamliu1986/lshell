@@ -67,6 +67,8 @@ public class ConnectionSidebar extends JPanel {
     };
     private Runnable onOpenSettings = () -> {
     };
+    private Runnable onOpenAudit = () -> {
+    };
     private Runnable onOpenLicense = () -> {
     };
     private Runnable onCheckUpdates = () -> {
@@ -108,11 +110,14 @@ public class ConnectionSidebar extends JPanel {
         brand.add(brandText);
         header.add(brand, BorderLayout.WEST);
 
+        JButton audit = sidebarIconButton("shield", "命令审计日志");
+        audit.addActionListener(e -> onOpenAudit.run());
         JButton checkUpdates = sidebarIconButton("refresh", "检查更新");
         checkUpdates.addActionListener(e -> onCheckUpdates.run());
         JButton settings = sidebarIconButton("settings", "模型与路由设置");
         settings.addActionListener(e -> onOpenSettings.run());
         JPanel settingsWrap = Widgets.transparent(new FlowLayout(FlowLayout.RIGHT, 2, 2));
+        settingsWrap.add(audit);
         settingsWrap.add(checkUpdates);
         settingsWrap.add(settings);
         header.add(settingsWrap, BorderLayout.EAST);
@@ -289,6 +294,11 @@ public class ConnectionSidebar extends JPanel {
 
     public void setOnOpenSettings(Runnable callback) {
         this.onOpenSettings = callback == null ? () -> {
+        } : callback;
+    }
+
+    public void setOnOpenAudit(Runnable callback) {
+        this.onOpenAudit = callback == null ? () -> {
         } : callback;
     }
 
