@@ -221,6 +221,7 @@ public final class Icons {
                 poly(g, 10, 6, 4, 12, 10, 18);
             }
             case "chevron-down" -> poly(g, 6, 9, 12, 15, 18, 9);
+            case "chevron-up" -> poly(g, 6, 15, 12, 9, 18, 15);
             case "chevron-right" -> poly(g, 9, 6, 15, 12, 9, 18);
             case "chat" -> {
                 Path2D p = new Path2D.Double();
