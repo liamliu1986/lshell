@@ -6,7 +6,7 @@
 
     <groupId>com.lshell</groupId>
     <artifactId>lshell</artifactId>
-    <version>0.4.7</version>
+    <version>0.4.8</version>
     <packaging>jar</packaging>
     <name>Lshell</name>
     <description>Lshell desktop — SSH workspace with an AI copilot and smart command completion</description>
