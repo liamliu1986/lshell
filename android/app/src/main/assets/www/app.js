@@ -1136,8 +1136,108 @@ function isIgnorableTail(text) {
     return true;
 }
 
+function extractNetworkShellCommand(line) {
+    if (!line) return null;
+    const text = line.replace(/^[\s]+/, '');
+    if (!text) return null;
+
+    if (text[0] === '<') {
+        const close = text.indexOf('>');
+        if (close > 1) return text.substring(close + 1).replace(/^[\s]+/, '');
+    }
+
+    if (text[0] === '[') {
+        const close = text.indexOf(']');
+        if (close > 1) {
+            const inside = text.substring(1, close);
+            const rest = text.substring(close + 1).replace(/^[\s]+/, '');
+            const ordinaryLinuxPrompt = rest.startsWith('#') || rest.startsWith('$');
+            if (!ordinaryLinuxPrompt && (isNetworkViewName(inside) || rest.length > 0)) {
+                return rest;
+            }
+        }
+    }
+
+    const hash = findHostPromptEnd(text, '#');
+    if (hash > 0 && looksLikeNetworkHost(text.substring(0, hash))) {
+        return text.substring(hash + 1).replace(/^[\s]+/, '');
+    }
+    const angle = findHostPromptEnd(text, '>');
+    if (angle > 0 && looksLikeNetworkHost(text.substring(0, angle))) {
+        return text.substring(angle + 1).replace(/^[\s]+/, '');
+    }
+    return null;
+}
+
+function findHostPromptEnd(text, delimiter) {
+    for (let i = 0; i < Math.min(text.length, 121); i++) {
+        const ch = text[i];
+        if (ch === delimiter) return i;
+        if (/\s/.test(ch) || '<[()>$#%]'.includes(ch)) return -1;
+    }
+    return -1;
+}
+
+function isNetworkViewName(value) {
+    if (!value || value.length > 160) return false;
+    const v = value.toLowerCase();
+    return v.includes('/') || v.includes('gigabitethernet') || v.includes('xgigabitethernet')
+        || v.includes('ethernet') || v.includes('vlan') || v.includes('ospf')
+        || v.includes('bgp') || v.includes('route') || v.startsWith('sw')
+        || v.startsWith('core') || v.startsWith('acc') || v.startsWith('agg')
+        || v.includes('-');
+}
+
+function looksLikeNetworkHost(host) {
+    if (!host) return false;
+    const h = host.toLowerCase();
+    return h.startsWith('sw') || h.startsWith('core') || h.startsWith('acc')
+        || h.startsWith('agg') || h.startsWith('fw') || h.startsWith('r')
+        || h.includes('switch') || h.includes('router');
+}
+
+function inferCliDialect(input, excerpt) {
+    const fromInput = inferCliDialectFromText(input);
+    if (fromInput !== 'GENERIC_SHELL') return fromInput;
+    return inferCliDialectFromText(excerpt);
+}
+
+function inferCliDialectFromText(text) {
+    if (!text) return 'GENERIC_SHELL';
+    const lines = String(text).split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const line = (lines[i] || '').replace(/^[\s]+/, '');
+        if (!line) continue;
+        if (line[0] === '<' && line.indexOf('>') > 1) return 'HUAWEI_VRP';
+        if (line[0] === '[') {
+            const close = line.indexOf(']');
+            if (close > 1) {
+                const after = line.substring(close + 1).replace(/^[\s]+/, '');
+                if (!after.startsWith('#') && !after.startsWith('$')
+                    && isNetworkViewName(line.substring(1, close))) {
+                    const lower = line.toLowerCase();
+                    if (lower.includes('comware') || lower.includes('h3c')) return 'H3C_COMWARE';
+                    return 'HUAWEI_VRP';
+                }
+            }
+        }
+        const lower = line.toLowerCase();
+        if (lower.startsWith('display ') || lower.startsWith('system-view')
+            || lower.includes(' gigabitethernet') || lower.includes(' xgigabitethernet')) {
+            return 'HUAWEI_VRP';
+        }
+        if (lower.startsWith('show ') || lower.startsWith('configure terminal')
+            || lower.includes('switchport') || lower.includes('cisco')) {
+            return 'CISCO_LIKE';
+        }
+    }
+    return 'GENERIC_SHELL';
+}
+
 function extractShellCommand(line) {
     if (!line) return '';
+    const networkCommand = extractNetworkShellCommand(line);
+    if (networkCommand !== null) return networkCommand;
     // Two-line prompts (oh-my-posh / powerlevel10k / starship styles) often put
     // the input row behind box-drawing corners such as "╰─ " or "└── ".
     let leading = 0;
@@ -1248,6 +1348,8 @@ function requestCompletion() {
     const snap = readTerminalInput();
     if (!snap || !snap.command.trim() || !snap.atEnd) return;
     const input = snap.command;
+    const excerpt = getTerminalExcerpt();
+    const cliDialect = inferCliDialect(input, excerpt);
     clearCompletionIdle();
     const seq = ++completion.seq;
     completion.pending = true;
@@ -1258,9 +1360,10 @@ function requestCompletion() {
         cursor: input.length,
         sessionId: sid,
         context: {
-            terminalExcerpt: getTerminalExcerpt(),
+            terminalExcerpt: excerpt,
             recentCommands: state.recentCommands.slice(-30),
-            currentWorkingDirectory: terminalCwdForSession(sid)
+            currentWorkingDirectory: terminalCwdForSession(sid),
+            cliDialect
         }
     }).then(resp => {
         if (seq !== completion.seq) return;
@@ -4800,6 +4903,9 @@ if (typeof module !== 'undefined' && module.exports) {
         parseOsc7Payload,
         createOsc7State,
         feedOsc7,
+        extractShellCommand,
+        extractNetworkShellCommand,
+        inferCliDialect,
         resolveInitialRemoteDir,
         uploadNeedsConfirmation,
         defaultScriptFileName,

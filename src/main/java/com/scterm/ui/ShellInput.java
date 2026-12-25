@@ -1,5 +1,7 @@
 package com.scterm.ui;
 
+import com.scterm.terminal.PromptDialects;
+
 /**
  * Extracts the command currently being typed from a terminal row that also
  * contains the shell prompt. Only used by the desktop terminal completion UI.
@@ -17,6 +19,10 @@ public final class ShellInput {
     public static String extractCommand(String line) {
         if (line == null || line.isEmpty()) {
             return "";
+        }
+        String networkCommand = PromptDialects.extractNetworkCommand(line);
+        if (networkCommand != null) {
+            return networkCommand;
         }
         // Two-line prompts (oh-my-posh / powerlevel10k / starship styles) often put
         // the input row behind box-drawing corners such as "╰─ " or "└── ".

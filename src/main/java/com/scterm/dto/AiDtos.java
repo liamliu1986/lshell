@@ -118,10 +118,16 @@ public final class AiDtos {
     public record CompleteContext(
             String terminalExcerpt,
             List<String> recentCommands,
-            String currentWorkingDirectory
+            String currentWorkingDirectory,
+            String cliDialect
     ) {
         public CompleteContext(String terminalExcerpt, List<String> recentCommands) {
-            this(terminalExcerpt, recentCommands, null);
+            this(terminalExcerpt, recentCommands, null, null);
+        }
+
+        public CompleteContext(String terminalExcerpt, List<String> recentCommands,
+                               String currentWorkingDirectory) {
+            this(terminalExcerpt, recentCommands, currentWorkingDirectory, null);
         }
     }
 

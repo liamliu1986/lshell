@@ -332,8 +332,9 @@ public class TerminalPane extends JPanel {
 
         String excerpt = excerpt();
         List<String> recent = workspace.recentCommands(sessionId);
+        String dialect = com.scterm.terminal.PromptDialects.infer(input, excerpt);
         CompleteRequest request = new CompleteRequest(input, input.length(), sessionId,
-                new CompleteContext(excerpt, recent, session.currentWorkingDirectory()));
+                new CompleteContext(excerpt, recent, session.currentWorkingDirectory(), dialect));
         SwingWorker<CompleteResponse, Void> worker = new SwingWorker<>() {
             @Override
             protected CompleteResponse doInBackground() {

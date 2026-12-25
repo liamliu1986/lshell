@@ -748,7 +748,7 @@ public class NativeBridge {
         JsonNode ctx = p.get("context");
         if (ctx != null && !ctx.isNull()) {
             context = new CompleteContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")),
-                    text(ctx, "currentWorkingDirectory"));
+                    text(ctx, "currentWorkingDirectory"), text(ctx, "cliDialect"));
         }
         return new CompleteRequest(text(p, "input"), cursor, text(p, "sessionId"), context);
     }

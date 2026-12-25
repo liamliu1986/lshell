@@ -349,6 +349,14 @@
 - 验证：桌面 `mvnw test` 全量 **218 tests** 通过；Android `node --test android/test/*.test.cjs` 共 **24 tests** 通过；`node --check app.js` 通过；Android `gradlew --no-daemon assembleDebug` 通过。
 - 待人工验收：真实 SFTP 上的冲突、备份、重命名、`chmod` 属性、Android 代码块上传、SAF content Uri 兼容性、上传后执行审批链和超大文件提示；网络设备未知 cwd 仍应保持未知并要求人工确认目录。
 
+### 3.3.1 交换机 CLI 的终端 AI 预测兼容（2026-12-25）
+
+- [x] 桌面与 Android 的终端输入提取支持华为 VRP 的 `<Host>` 用户视图、`<Host-...>` 视图，H3C Comware/VRP 风格的 `[Host]`、`[Host-GigabitEthernet0/0/1]`、`[Host-ospf-1-area-...]` 视图，以及 `Host>` / `Host#` 网络设备提示符；仍保留 Bash/Zsh/PowerShell/cmd 与 `[root@host ~]#` 的普通 Shell 解析。
+- [x] 补全请求新增可空 `cliDialect` 上下文，按当前输入和终端最近输出推断 `HUAWEI_VRP`、`H3C_COMWARE`、`CISCO_LIKE` 或 `GENERIC_SHELL`；提示词要求网络设备场景只生成对应 CLI 片段，不生成 Linux 命令、包装语法、命令替换或额外换行。
+- [x] Android 与桌面共享 `terminal/PromptDialects.java` 的方言提示；Android JS 因直接读取 xterm 缓冲区，保留等价的提示符提取和方言推断纯函数。未新增物理串口传输；物理 Console 串口仍需单独的 Serial 通道。
+- [x] 自动化验证：桌面 `mvnw test` 全量通过；Android `node --test android/test/*.test.cjs` 共 **27 tests** 通过，`node --check app.js` 与 Android `gradlew --no-daemon assembleDebug` 通过。
+- [ ] 待真实交换机验收：华为/H3C 各型号提示符折叠、分页 `---- More ----`、Tab 被设备原生补全拦截时使用 `Ctrl+Tab`/移动端手动入口、接口/协议视图下的候选质量，以及误判提示符边界的真机样本回归。
+
 ### 3.4 远程文件/日志作为 AI 上下文
 
 - [ ] 允许选择终端文字、远程文本文件或日志片段加入提问。

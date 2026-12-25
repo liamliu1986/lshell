@@ -91,6 +91,8 @@ public final class AiPrompts {
                     .append("（").append(info.name()).append("）\n");
         }
         appendWorkingDirectory(sb, context == null ? null : context.currentWorkingDirectory());
+        sb.append(com.scterm.terminal.PromptDialects.completionHint(
+                context == null ? null : context.cliDialect())).append('\n');
         List<String> commands = context == null ? List.of() : context.recentCommands();
         if (commands != null && !commands.isEmpty()) {
             sb.append("用户最近在终端执行过的命令（从旧到新）：\n");
