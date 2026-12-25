@@ -39,7 +39,7 @@ Smartchat Term（简称 SCterm，原项目名 Lshell）是一个本地优先的 
 
 ### Windows 桌面端
 
-1. 打开 [Releases](https://github.com/liamliu1986/scterm/releases/latest)，v0.6.0 主安装包为 `Scterm-Setup-<版本>.exe`；同内容的 `Lshell-Setup-<版本>.exe` 仅作为旧版应用内更新器兼容别名。v0.5.0 及更早历史资产名为 `Lshell-Setup-<版本>.exe`。
+1. 打开 [Releases](https://github.com/liamliu1986/scterm/releases/latest)，下载 `Scterm-Setup-<版本>.exe`。v0.6.0 曾在同一 Release 中提供 `Lshell-Setup-0.6.0.exe` 过渡别名，供旧版应用内更新器发现；后续版本不再提供新的 `Lshell-*` 包。v0.5.0 及更早历史 Release 保留 `Lshell-Setup-<版本>.exe` 历史资产。
 2. 双击运行安装向导，按提示完成安装。安装程序按当前用户安装，**不需要管理员权限**，也不需要预装 Java（已内置运行时）。全新安装默认目录为 `Programs\Scterm`。
 3. 从开始菜单或桌面快捷方式启动 **Smartchat Term**（v0.6.0 起可执行文件为 `Scterm.exe`）。首次启动会自动检查更新；之后每次启动也会在后台静默检查。
 4. 从 0.4.x/0.5.x 升级时沿用同一 Windows AppId，Inno 会沿用注册表记录的旧目录（通常是 `Programs\Lshell`）；安装器会先清理旧 `app/`、`runtime/`、`Lshell.exe` 和旧快捷方式，再放入新版文件。卸载不会删除数据目录。

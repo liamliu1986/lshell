@@ -1,5 +1,8 @@
 param(
-    [switch]$SkipJar
+    [switch]$SkipJar,
+    # 仅在需要为旧版内置更新器临时补发旧文件名时使用。
+    # 后续版本默认不再生成或发布 Lshell-Setup-<version>.exe。
+    [switch]$IncludeLegacyAlias
 )
 
 $ErrorActionPreference = 'Stop'
@@ -99,11 +102,16 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败（exit $LASTEXITCODE�
 $installer = Join-Path $distDir "Scterm-Setup-$version.exe"
 if (-not (Test-Path $installer)) { throw "未生成安装程序：$installer" }
 
-# The v0.4.x/v0.5.x built-in updater only recognizes Lshell-Setup-*.exe.
-# Publish an identical legacy-name alias so those clients can discover v0.6.0.
-$legacyInstaller = Join-Path $distDir "Lshell-Setup-$version.exe"
-Copy-Item $installer $legacyInstaller -Force
-
 $info = Get-Item $installer
 Write-Host ("安装程序已生成：{0}（{1:N1} MB）" -f $info.FullName, ($info.Length / 1MB))
-Write-Host ("旧更新器兼容别名：{0}" -f $legacyInstaller)
+
+# v0.6.0 was the only release that needed an identical Lshell-Setup-* alias
+# for the v0.4.x/v0.5.x built-in updater. Future releases only publish the
+# Scterm-* name; pass -IncludeLegacyAlias for an exceptional local rebuild.
+if ($IncludeLegacyAlias) {
+    $legacyInstaller = Join-Path $distDir "Lshell-Setup-$version.exe"
+    Copy-Item $installer $legacyInstaller -Force
+    Write-Host ("旧更新器兼容别名已生成：{0}" -f $legacyInstaller)
+} else {
+    Write-Host "已跳过旧名 Lshell-Setup-* 别名；如需临时生成，请传入 -IncludeLegacyAlias。"
+}

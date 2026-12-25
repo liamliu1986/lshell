@@ -35,7 +35,7 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 | Android | 原生 WebView 外壳 + xterm.js + 共享核心服务 | `Scterm-Android-<版本>.apk` |
 | macOS / 其他 Linux | 可从源码构建可执行 JAR | `target/scterm.jar` |
 
-> 当前稳定版本：**v0.6.0**。Windows 安装包同时提供内容相同的 `Lshell-Setup-0.6.0.exe` 旧名别名，供旧版更新器识别；Android 不提供旧包名别名。
+> 当前稳定版本：**v0.6.0**。该版本的 Release 中保留了 `Lshell-Setup-0.6.0.exe` 过渡别名；**后续版本不再生成或发布新的 `Lshell-*` 安装包**。历史 Release 中的旧资产继续保留可下载。
 
 ---
 
@@ -176,6 +176,8 @@ v0.6.0 沿用原 Windows AppId，可从 0.4.x / 0.5.x 升级：
 
 桌面端首次启动时，如果存在旧目录 `~/.lshell`，会把配置、主密钥、`known_hosts` 和审计文件复制到 `~/.scterm`。**旧目录只复制、不删除。**
 
+> 后续 Release 不再上传新的 `Lshell-Setup-*` 包。若 0.4.x / 0.5.x 的应用内更新无法发现最新版，请直接在 Releases 页面下载最新 `Scterm-Setup-<版本>.exe` 手动安装；v0.6.0 的旧名过渡资产和更早历史 Release 不会被删除。
+
 ### Android：新包是另一个应用，需要导出/导入
 
 v0.6.0 的 Android 包名为：
@@ -295,7 +297,12 @@ target/scterm.jar
 
 ```text
 dist\Scterm-Setup-0.6.0.exe
-dist\Lshell-Setup-0.6.0.exe   # 同内容旧名别名
+```
+
+后续版本默认只生成 `Scterm-Setup-<版本>.exe`。如需为旧版更新器临时本地构建同内容别名，可执行：
+
+```powershell
+.\installer\build-installer.ps1 -IncludeLegacyAlias
 ```
 
 ### Ubuntu / Debian DEB 包
