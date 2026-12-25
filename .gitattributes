@@ -6,3 +6,12 @@
 *.ps1 text eol=crlf
 *.iss text eol=crlf
 *.isl text eol=crlf
+
+# Linux/WSL packaging
+*.sh text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.apk binary
+*.deb binary

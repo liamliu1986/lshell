@@ -31,8 +31,9 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 | 平台 | 当前形态 | 下载资产 |
 | --- | --- | --- |
 | Windows | Java 21 + Swing 桌面应用，安装包内置运行时 | `Scterm-Setup-<版本>.exe` |
+| Ubuntu / Debian | 标准 `.deb` 安装包，通过系统包管理器管理依赖 | `Scterm-Ubuntu-<版本>-amd64.deb` |
 | Android | 原生 WebView 外壳 + xterm.js + 共享核心服务 | `Scterm-Android-<版本>.apk` |
-| macOS / Linux | 可从源码构建可执行 JAR | `target/scterm.jar` |
+| macOS / 其他 Linux | 可从源码构建可执行 JAR | `target/scterm.jar` |
 
 > 当前稳定版本：**v0.6.0**。Windows 安装包同时提供内容相同的 `Lshell-Setup-0.6.0.exe` 旧名别名，供旧版更新器识别；Android 不提供旧包名别名。
 
@@ -48,6 +49,13 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 
 - **Windows**：下载 `Scterm-Setup-0.6.0.exe`，双击按中文向导安装。按当前用户安装，通常不需要管理员权限，也无需单独安装 Java。
 - **Android**：下载 `Scterm-Android-0.6.0.apk`，允许安装未知来源应用后安装，支持 Android 8.0（API 26）及以上。
+- **Ubuntu / Debian**：当前可从源码构建 `Scterm-Ubuntu-0.6.0-amd64.deb`，然后执行：
+
+  ```bash
+  sudo apt install ./Scterm-Ubuntu-0.6.0-amd64.deb
+  ```
+
+  安装后可从应用菜单启动 **Smartchat Term**，或在终端运行 `scterm`。包依赖 Ubuntu 24.04 提供的 OpenJDK 21 JRE；`apt` 会自动安装缺失依赖。
 
 ### 2. 新建 SSH 连接
 
@@ -289,6 +297,44 @@ target/scterm.jar
 dist\Scterm-Setup-0.6.0.exe
 dist\Lshell-Setup-0.6.0.exe   # 同内容旧名别名
 ```
+
+### Ubuntu / Debian DEB 包
+
+在 Windows 上可通过本机 WSL 的 `Ubuntu-24.04` 发行版构建（无需在 Windows 安装额外 Linux 工具）：
+
+```powershell
+# 若 target/scterm.jar 已是最新，可加 -SkipJar
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\linux\build-deb.ps1
+```
+
+也可以在 Ubuntu / Debian 主机上直接构建：
+
+```bash
+./mvnw -DskipTests package
+./packaging/linux/build-deb.sh
+```
+
+产物：
+
+```text
+dist/Scterm-Ubuntu-0.6.0-amd64.deb
+```
+
+安装与卸载：
+
+```bash
+sudo apt install ./dist/Scterm-Ubuntu-0.6.0-amd64.deb
+sudo apt remove scterm
+```
+
+包内容包括：
+
+- `/opt/scterm/scterm.jar`
+- `/usr/bin/scterm` 启动器（优先使用 `JAVA_HOME`，其次使用系统 Java 21）
+- `/usr/share/applications/scterm.desktop`
+- `/usr/share/icons/hicolor/256x256/apps/scterm.png`
+
+> 当前 `.deb` 采用系统 Java 依赖，而不是把完整 JRE 塞进安装包，因此体积约 9.6 MB；Ubuntu 24.04 可直接通过 `apt` 解析 `openjdk-21-jre` 依赖。
 
 ### Android APK
 
