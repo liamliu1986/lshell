@@ -107,18 +107,24 @@ class AuditServiceTest {
     void recordsFileUploadMetadataWithoutScriptBody() {
         AuditService service = new AuditService(tempDir, AppStore.createMapper());
         AuditRecord upload = new AuditRecord(
-                "upload-1", 4000, "c1", "Web-1", "s1", null,
+                "upload-1", 4000, "c1", "Web-1", "s1", "upload-1",
                 "上传脚本：/srv/check.sh", "FILE_TRANSFER", "脚本上传",
-                List.of("path=/srv/check.sh; sha256=abc"), false,
+                List.of(), false,
                 "UPLOAD_CONFIRMED", "SUCCESS", null, null, false, null,
                 12, false, null, "FILE_UPLOAD",
-                "path=/srv/check.sh; sha256=abc; bytes=12; backup=/srv/check.old.sh");
+                "correlation=upload-1; path=/srv/check.sh; sha256=abc; bytes=12; backup=/srv/check.old.sh");
 
         service.record(upload);
-        List<AuditRecord> records = service.query(null, null, "SUCCESS", "check.sh", 10);
+        List<AuditRecord> records = service.query(null, null, "SUCCESS", null,
+                "check.sh", null, null, 10);
+        List<AuditRecord> uploadsOnly = service.query(null, null, null, "FILE_UPLOAD",
+                null, null, null, 10);
 
         assertEquals(1, records.size());
+        assertEquals(1, uploadsOnly.size());
         assertEquals("FILE_UPLOAD", records.get(0).eventType());
+        assertEquals("upload-1", records.get(0).toolCallId());
+        assertTrue(records.get(0).detail().contains("correlation=upload-1"));
         assertTrue(records.get(0).detail().contains("backup=/srv/check.old.sh"));
         String markdown = service.toMarkdown(records);
         assertTrue(markdown.contains("FILE_UPLOAD"));

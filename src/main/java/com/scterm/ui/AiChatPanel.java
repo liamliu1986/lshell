@@ -1006,11 +1006,12 @@ public class AiChatPanel extends JPanel {
                 dialogPlan.addExecutePermission(), dialogPlan.chmodCommand());
         AiTarget effectiveTarget = new AiTarget(sessionId, target.connectionId(), target.name(),
                 target.description(), target.group(), false);
+        String correlationId = "upload_" + UUID.randomUUID().toString().replace("-", "");
         scriptUploadHandler.upload(effectiveTarget, plan, code,
                 result -> SwingUtilities.invokeLater(() -> {
-                    recordUploadAudit(plan, result, "SUCCESS", null);
+                    recordUploadAudit(correlationId, plan, result, "SUCCESS", null);
                     if (dialogResult.runAfterUpload()) {
-                        prepareUploadedScriptExecution(effectiveTarget, plan, result);
+                        prepareUploadedScriptExecution(correlationId, effectiveTarget, plan, result);
                     } else {
                         toasts.success("脚本已上传：" + result.remotePath());
                         addSystemNotice("脚本已上传到 " + result.remotePath()
@@ -1018,12 +1019,13 @@ public class AiChatPanel extends JPanel {
                     }
                 }),
                 error -> SwingUtilities.invokeLater(() -> {
-                    recordUploadAudit(plan, null, "FAILED", friendlyError(error));
+                    recordUploadAudit(correlationId, plan, null, "FAILED", friendlyError(error));
                     toasts.error("脚本上传失败：" + friendlyError(error));
                 }));
     }
 
-    private void prepareUploadedScriptExecution(AiTarget target, RemoteScriptUploadPlan plan,
+    private void prepareUploadedScriptExecution(String correlationId, AiTarget target,
+                                                RemoteScriptUploadPlan plan,
                                                 RemoteScriptUploadResult result) {
         String command = plan.addExecutePermission()
                 ? plan.chmodCommand() + " && " + RemoteScriptUploads.shellQuote(result.remotePath())
@@ -1037,7 +1039,7 @@ public class AiChatPanel extends JPanel {
             addSystemNotice("已取消上传后的执行；脚本保留在 " + result.remotePath() + "，本次未运行。", null);
             return;
         }
-        ToolCallDto call = new ToolCallDto("upload_run_" + UUID.randomUUID().toString().substring(0, 8),
+        ToolCallDto call = new ToolCallDto(correlationId,
                 "run_command", command, "执行刚上传的脚本");
         PendingTool pending = new PendingTool(call, target.sessionId(), target.connectionId(), target.label());
         JPanel host = new JPanel();
@@ -1055,22 +1057,24 @@ public class AiChatPanel extends JPanel {
         updateInputState();
     }
 
-    private void recordUploadAudit(RemoteScriptUploadPlan plan, RemoteScriptUploadResult result,
+    private void recordUploadAudit(String correlationId, RemoteScriptUploadPlan plan,
+                                   RemoteScriptUploadResult result,
                                    String status, String errorMessage) {
         try {
-            String detail = result == null ? "" : "path=" + result.remotePath()
+            String detail = "correlation=" + correlationId
+                    + (result == null ? "" : "; path=" + result.remotePath()
                     + "; sha256=" + result.sha256()
                     + "; bytes=" + result.sizeBytes()
                     + "; policy=" + result.conflictPolicy()
                     + (result.backupPath() == null ? "" : "; backup=" + result.backupPath())
-                    + "; chmod=" + result.executePermissionAdded();
+                    + "; chmod=" + result.executePermissionAdded());
             AuditRecord record = new AuditRecord(
                     "audit_" + UUID.randomUUID().toString().replace("-", ""),
                     System.currentTimeMillis(),
                     plan.connectionId(),
                     plan.connectionName(),
                     plan.sessionId(),
-                    null,
+                    correlationId,
                     "上传脚本：" + plan.remotePath(),
                     "FILE_TRANSFER",
                     "脚本上传",

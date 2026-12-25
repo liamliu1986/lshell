@@ -60,12 +60,16 @@ public final class AuditDialog {
     private final JComboBox<String> statusFilter = new JComboBox<>(new String[]{
             "全部状态", "WAITING_APPROVAL", "RUNNING", "SUCCESS", "FAILED", "TIMEOUT",
             "REJECTED", "CANCELLED", "SESSION_DISCONNECTED", "EXECUTION_ERROR"});
+    private final JComboBox<EventTypeOption> eventFilter = new JComboBox<>(new EventTypeOption[]{
+            new EventTypeOption(null, "全部类型"),
+            new EventTypeOption("COMMAND", "命令执行"),
+            new EventTypeOption("FILE_UPLOAD", "脚本上传")});
     private final JTextField sinceField = new JTextField(10);
     private final JTextField untilField = new JTextField(10);
     private final JTextField keywordField = new JTextField(18);
     private final JLabel countLabel = Widgets.label("0 条记录", 12, Theme.TEXT_MUTED);
     private final DefaultTableModel tableModel = new DefaultTableModel(
-            new Object[]{"时间", "目标", "风险", "审批", "状态", "退出码", "耗时", "命令"}, 0) {
+            new Object[]{"时间", "目标", "类型", "风险", "审批", "状态", "退出码", "耗时", "命令/动作"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -110,16 +114,17 @@ public final class AuditDialog {
 
         JPanel titles = new JPanel(new BorderLayout(0, 3));
         titles.setOpaque(false);
-        titles.add(Widgets.boldLabel("命令审计日志", 17, Theme.TEXT), BorderLayout.NORTH);
-        titles.add(Widgets.label("记录 AI 命令的目标、风险、审批、执行结果与输出长度；不额外保存远程输出正文。",
+        titles.add(Widgets.boldLabel("命令与上传审计日志", 17, Theme.TEXT), BorderLayout.NORTH);
+        titles.add(Widgets.label("记录 AI 命令和脚本上传的目标、风险、审批、执行/上传结果与元数据；不额外保存远程输出或脚本正文。",
                 12, Theme.TEXT_MUTED), BorderLayout.SOUTH);
         header.add(titles, BorderLayout.NORTH);
 
         JPanel filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         filters.setOpaque(false);
-        connectionFilter.setPreferredSize(new Dimension(190, 32));
-        riskFilter.setPreferredSize(new Dimension(105, 32));
-        statusFilter.setPreferredSize(new Dimension(175, 32));
+        connectionFilter.setPreferredSize(new Dimension(180, 32));
+        eventFilter.setPreferredSize(new Dimension(112, 32));
+        riskFilter.setPreferredSize(new Dimension(96, 32));
+        statusFilter.setPreferredSize(new Dimension(158, 32));
         sinceField.setPreferredSize(new Dimension(105, 32));
         untilField.setPreferredSize(new Dimension(105, 32));
         sinceField.putClientProperty("JTextField.placeholderText", "开始 2026-12-24");
@@ -131,6 +136,7 @@ public final class AuditDialog {
         JButton reset = Widgets.secondaryButton("重置", Icons.of("x", 14, Theme.TEXT_MUTED));
         reset.addActionListener(e -> {
             connectionFilter.setSelectedIndex(0);
+            eventFilter.setSelectedIndex(0);
             riskFilter.setSelectedIndex(0);
             statusFilter.setSelectedIndex(0);
             sinceField.setText("");
@@ -141,6 +147,7 @@ public final class AuditDialog {
         keywordField.addActionListener(e -> reload());
         filters.add(new JLabel("目标"));
         filters.add(connectionFilter);
+        filters.add(eventFilter);
         filters.add(riskFilter);
         filters.add(statusFilter);
         filters.add(new JLabel("开始"));
@@ -214,13 +221,14 @@ public final class AuditDialog {
         table.getTableHeader().setBackground(new Color(0x101a2d));
         table.getTableHeader().setForeground(Theme.TEXT_SOFT);
         table.getColumnModel().getColumn(0).setPreferredWidth(145);
-        table.getColumnModel().getColumn(1).setPreferredWidth(135);
-        table.getColumnModel().getColumn(2).setPreferredWidth(52);
-        table.getColumnModel().getColumn(3).setPreferredWidth(135);
-        table.getColumnModel().getColumn(4).setPreferredWidth(130);
-        table.getColumnModel().getColumn(5).setPreferredWidth(62);
-        table.getColumnModel().getColumn(6).setPreferredWidth(78);
-        table.getColumnModel().getColumn(7).setPreferredWidth(420);
+        table.getColumnModel().getColumn(1).setPreferredWidth(130);
+        table.getColumnModel().getColumn(2).setPreferredWidth(76);
+        table.getColumnModel().getColumn(3).setPreferredWidth(52);
+        table.getColumnModel().getColumn(4).setPreferredWidth(125);
+        table.getColumnModel().getColumn(5).setPreferredWidth(125);
+        table.getColumnModel().getColumn(6).setPreferredWidth(62);
+        table.getColumnModel().getColumn(7).setPreferredWidth(78);
+        table.getColumnModel().getColumn(8).setPreferredWidth(390);
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 showSelectedDetail();
@@ -262,9 +270,10 @@ public final class AuditDialog {
             tableModel.addRow(new Object[]{
                     TIME.format(Instant.ofEpochMilli(r.timestamp())),
                     display(r.connectionName()),
-                    display(r.riskLevel()),
-                    display(r.approval()),
-                    display(r.status()),
+                    eventTypeLabel(r.eventType()),
+                    "FILE_UPLOAD".equals(r.eventType()) ? "-" : display(r.riskLevel()),
+                    approvalLabel(r.approval()),
+                    statusLabel(r.status()),
                     exit,
                     duration,
                     r.command()
@@ -283,6 +292,7 @@ public final class AuditDialog {
 
     private List<AuditRecord> queryCurrentFilters(int limit) {
         FilterOption connection = (FilterOption) connectionFilter.getSelectedItem();
+        EventTypeOption eventType = (EventTypeOption) eventFilter.getSelectedItem();
         String risk = riskFilter.getSelectedIndex() <= 0 ? null : (String) riskFilter.getSelectedItem();
         String status = statusFilter.getSelectedIndex() <= 0 ? null : (String) statusFilter.getSelectedItem();
         String keyword = keywordField.getText();
@@ -302,7 +312,8 @@ public final class AuditDialog {
             return null;
         }
         return auditService.query(connection == null ? null : connection.id(),
-                risk, status, keyword, since, until, limit);
+                risk, status, eventType == null ? null : eventType.id(),
+                keyword, since, until, limit);
     }
 
     private void showSelectedDetail() {
@@ -315,22 +326,25 @@ public final class AuditDialog {
         sb.append("时间：").append(TIME.format(Instant.ofEpochMilli(r.timestamp()))).append('\n');
         sb.append("目标：").append(display(r.connectionName()))
                 .append("（").append(display(r.connectionId())).append("）\n");
+        sb.append("类型：").append(eventTypeLabel(r.eventType())).append('\n');
         sb.append("会话：").append(display(r.sessionId())).append('\n');
-        sb.append("工具调用：").append(display(r.toolCallId())).append('\n');
-        sb.append("风险：").append(display(r.riskLevel())).append(' ')
-                .append(display(r.riskLabel()));
-        if (r.compound()) {
-            sb.append(" · 复合命令");
+        sb.append("关联/调用 ID：").append(display(r.toolCallId())).append('\n');
+        if (!"FILE_UPLOAD".equals(r.eventType())) {
+            sb.append("风险：").append(display(r.riskLevel())).append(' ')
+                    .append(display(r.riskLabel()));
+            if (r.compound()) {
+                sb.append(" · 复合命令");
+            }
+            sb.append('\n');
         }
-        sb.append('\n');
         if (!r.riskReasons().isEmpty()) {
             sb.append("判定原因：\n");
             for (String reason : r.riskReasons()) {
                 sb.append("  • ").append(reason).append('\n');
             }
         }
-        sb.append("审批：").append(display(r.approval())).append('\n');
-        sb.append("状态：").append(display(r.status())).append('\n');
+        sb.append("审批：").append(approvalLabel(r.approval())).append('\n');
+        sb.append("状态：").append(statusLabel(r.status())).append('\n');
         sb.append("退出码：").append(r.exitCodeKnown() != null && r.exitCodeKnown() && r.exitCode() != null
                 ? r.exitCode() : "未知").append('\n');
         sb.append("耗时：").append(r.durationMs() == null ? "-" : r.durationMs() + " ms").append('\n');
@@ -338,7 +352,11 @@ public final class AuditDialog {
         if (Boolean.TRUE.equals(r.outputTruncated())) {
             sb.append("（远端输出已截断）");
         }
-        sb.append("\n\n命令：\n").append(r.command());
+        sb.append("\n\n").append("FILE_UPLOAD".equals(r.eventType()) ? "动作：" : "命令：")
+                .append('\n').append(r.command());
+        if (r.detail() != null && !r.detail().isBlank()) {
+            sb.append("\n\n详情：\n").append(r.detail());
+        }
         if (r.errorMessage() != null && !r.errorMessage().isBlank()) {
             sb.append("\n\n错误：\n").append(r.errorMessage());
         }
@@ -399,6 +417,50 @@ public final class AuditDialog {
         return value == null || value.isBlank() ? "-" : value;
     }
 
+    private static String eventTypeLabel(String value) {
+        if ("FILE_UPLOAD".equals(value)) {
+            return "脚本上传";
+        }
+        if ("COMMAND".equals(value)) {
+            return "命令执行";
+        }
+        return display(value);
+    }
+
+    private static String approvalLabel(String value) {
+        if (value == null || value.isBlank()) {
+            return "-";
+        }
+        return switch (value) {
+            case "PENDING" -> "待批准";
+            case "APPROVED_ONCE" -> "单次批准";
+            case "APPROVED_SESSION" -> "会话批准";
+            case "APPROVED_EXTRA_CONFIRM" -> "二次确认后批准";
+            case "REJECTED" -> "已拒绝";
+            case "CANCELLED" -> "已取消";
+            case "UPLOAD_CONFIRMED" -> "上传前确认";
+            default -> value;
+        };
+    }
+
+    private static String statusLabel(String value) {
+        if (value == null || value.isBlank()) {
+            return "-";
+        }
+        return switch (value) {
+            case "WAITING_APPROVAL" -> "等待批准";
+            case "RUNNING" -> "执行中";
+            case "SUCCESS" -> "成功";
+            case "FAILED" -> "失败";
+            case "TIMEOUT" -> "超时";
+            case "REJECTED" -> "已拒绝";
+            case "CANCELLED" -> "已取消";
+            case "SESSION_DISCONNECTED" -> "会话断开";
+            case "EXECUTION_ERROR" -> "执行错误";
+            default -> value;
+        };
+    }
+
     private static Long parseDateStart(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -416,6 +478,13 @@ public final class AuditDialog {
     }
 
     private record FilterOption(String id, String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private record EventTypeOption(String id, String label) {
         @Override
         public String toString() {
             return label;

@@ -140,9 +140,17 @@ public final class AuditService {
     public List<AuditRecord> query(String connectionId, String riskLevel, String status,
                                     String keyword, Long sinceEpochMillis, Long untilEpochMillis,
                                     int limit) {
+        return query(connectionId, riskLevel, status, null, keyword,
+                sinceEpochMillis, untilEpochMillis, limit);
+    }
+
+    public List<AuditRecord> query(String connectionId, String riskLevel, String status,
+                                    String eventType, String keyword, Long sinceEpochMillis,
+                                    Long untilEpochMillis, int limit) {
         String connection = trimToNull(connectionId);
         String risk = trimToNull(riskLevel);
         String state = trimToNull(status);
+        String event = trimToNull(eventType);
         String text = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         Predicate<AuditRecord> predicate = record -> true;
         if (connection != null) {
@@ -153,6 +161,9 @@ public final class AuditService {
         }
         if (state != null) {
             predicate = predicate.and(record -> state.equalsIgnoreCase(record.status()));
+        }
+        if (event != null) {
+            predicate = predicate.and(record -> event.equalsIgnoreCase(record.eventType()));
         }
         if (!text.isEmpty()) {
             predicate = predicate.and(record -> contains(record.command(), text)
