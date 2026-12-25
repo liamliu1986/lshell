@@ -325,6 +325,8 @@
 
 **验收标准**：AI 生成的 `check.sh` 可发送到 A 的指定目录；覆盖已有脚本前有明确确认；上传和执行是两条独立审计记录，不会在上传后未经批准自动运行。
 
+**当前状态（2026-12-25）**：桌面与 Android 的代码路径、预览、冲突策略、审计关联和独立执行审批均已完成并通过本地自动化验证；剩余事项仅为真实主机/网络设备/SAF 真机人工验收。用户在上传弹窗主动取消不产生上传审计；只有进入原生上传并得到成功/失败结果后才写 `FILE_UPLOAD` 审计。
+
 **实现记录（2026-12-25，桌面端第一刀）**：
 
 - 新增 `transfer/RemoteScriptUploads`、`RemoteScriptUploadPlan`、`RemoteScriptUploadResult` 与 `RemoteScriptUploadService`：负责文件名清洗、远程目录归一化、SHA-256/UTF-8 大小、冲突策略（`FAIL/OVERWRITE/RENAME/BACKUP`）、自动建目录、SFTP 文本上传、备份/重命名和通过 SFTP 属性设置执行位；不打开 Shell、不执行上传后的脚本。
