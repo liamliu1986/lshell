@@ -230,7 +230,7 @@
 ### 2.4 任务取消、超时与资源限制
 
 - [x] 支持取消正在等待模型、等待审批的单个任务，以及一键取消整批尚未批准的命令。（v0.5.0：已覆盖“等待模型响应”和“等待人工审批”；正在远程 `exec` 中任务暂不支持安全中断）
-- [ ] 为命令执行设置默认超时，并允许审批时调整。
+- [x] 为命令执行设置默认超时，并允许审批时调整。（默认 60 秒，可由 `SCTERM_EXEC_TIMEOUT_SECONDS` 调整；v0.6.0 后续开发切片新增审批卡片单次超时输入，范围 1–300 秒）
 - [x] 限制输出大小、历史上下文长度和单次任务最大工具调用轮数。（输出字节/字符上限与历史 300,000 字符上限已存在；v0.6.0 后续开发切片新增单会话默认 50 轮、可配置 10–100 的工具循环上限）
 - [x] 防止模型循环调用命令或持续消耗 Token；达到上限后暂停并询问用户。（桌面和 Android 在自动续聊前停止，共享后端以 `AI_TOOL_ROUND_LIMIT` 兜底；提示用户检查结果或开始新对话）
 - [x] 明确区分“取消本地等待”和“远程进程是否已经终止”。（v0.5.0：取消等待模型/审批不会启动命令；执行中明确提示远程命令可能仍在运行，当前不伪造远端终止）
@@ -252,13 +252,22 @@
 - Android `applicationId` / namespace 改为 `com.scterm.android`，签名证书沿用同一 keystore；由于 Android 沙箱不允许新包读取旧包私有数据，旧用户需先导出 `lshell-connections` 文件，再在新包导入。WebView 同时注册 `SctermNative` 与旧 `LshellNative` 桥名；Android 不发布旧包名更新别名，避免误把跨包安装当作覆盖升级。
 - 新导出格式为 `scterm-connections`，导入仍接受旧 `lshell-connections`；更新器资产正则同时识别 `Scterm-*` 与历史 `Lshell-*` 资产，双资产并存时优先选择 `Scterm-*`。
 
-**工具循环轮数保护切片（开发中，2026-12-25）**：
+**工具循环轮数保护切片（2026-12-25，提交 `5cfc89c`）**：
 
 - 新增单会话工具轮数计数：一次模型回复中的多条命令批次算一轮，只统计目标 `sessionId` 下包含非空命令的 assistant 历史。
 - 默认上限为 50 轮，可通过 `SCTERM_AI_MAX_TOOL_ROUNDS` / `scterm.aiMaxToolRounds`（兼容 `LSHELL_AI_MAX_TOOL_ROUNDS` / `lshell.aiMaxToolRounds`）调整；配置层和服务层均钳制到 10–100。
 - 桌面端与 Android 在一批命令完成后、自动续聊前提前停止并显示中文提示；共享 `AiService` 在模型调用前以 `AI_TOOL_ROUND_LIMIT` 兜底，防止绕过界面继续请求。
 - 达到上限时不中断已批准命令，不伪造远程取消；用户检查结果或开始新对话后可继续。
 - 桌面全量 196 项测试通过，其中新增工具轮计数、会话隔离、上限拒绝和配置钳制测试；Android 6 组 `*.test.cjs` 全部通过，`node --check app.js` 通过，`android/build-apk.ps1` release 构建成功。
+
+**审批时调整单次超时切片（2026-12-25）**：
+
+- 桌面审批卡片新增 `JSpinner`，Android 审批卡片新增数字输入框；默认值取全局 `execDefaultTimeoutSeconds` / `SCTERM_EXEC_TIMEOUT_SECONDS`，允许范围统一为 SSH exec 通道支持的 1–300 秒。
+- 桌面在读取输入时提交并钳制数值；Android 使用纯函数 `normalizeCommandTimeoutSeconds` 规范化，非法文本不发起执行并提示用户修正。
+- 单次超时只影响该命令的 `sessions.exec` 调用，不修改全局默认配置；审计仍只记录状态、耗时、退出码、超时标记和输出长度，不记录远程输出正文。
+- 新增 `TerminalSessionManagerTest` 覆盖默认值、越界钳制和配置默认值钳制；Android JS 回归覆盖空值、合法值、越界值和非法文本。
+- 桌面全量 197 项测试通过；Android 6 组 `*.test.cjs` 全部通过，`node --check app.js` 通过；`mvnw package` 与 `android/build-apk.ps1` release 构建成功。
+- 至此 2.4 的代码项已完成；真实交换机、`tail -f` 和死循环命令的端到端表现仍需在应用内连接真实设备手工验收，自动化测试不连接真实设备或使用设备凭据。
 
 ---
 

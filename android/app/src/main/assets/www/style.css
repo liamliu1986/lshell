@@ -225,6 +225,9 @@ a { color: var(--accent); }
 .tool-risk-title { font-weight: 700; margin-bottom: 2px; }
 .tool-risk-note { color: var(--text-muted); margin-top: 3px; }
 .tool-explain { color: var(--text-soft); font-size: 12.5px; line-height: 1.55; margin-top: 7px; }
+.tool-timeout { display: flex; align-items: center; gap: 7px; margin-top: 9px; color: var(--text-muted); font-size: 11.5px; }
+.tool-timeout input { width: 72px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: #080e1a; color: var(--text); font-size: 12px; }
+.tool-timeout span { white-space: nowrap; }
 .tool-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
 .tool-result { margin-top: 8px; background: #080e1a; border: 1px solid #1a2b44; border-radius: 9px; padding: 8px 10px; }
 .tool-result.error { border-color: #3a2028; }

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
     countAiToolRounds,
     aiToolRoundLimitMessage,
+    normalizeCommandTimeoutSeconds,
     AI_MAX_TOOL_ROUNDS
 } = require('../app/src/main/assets/www/app.js');
 
@@ -40,4 +41,13 @@ assert.equal(countAiToolRounds([
 assert.match(aiToolRoundLimitMessage(AI_MAX_TOOL_ROUNDS), /50 轮/);
 assert.match(aiToolRoundLimitMessage(AI_MAX_TOOL_ROUNDS), /开始新的对话/);
 
-console.log('Android AI tool round limit tests passed.');
+assert.equal(normalizeCommandTimeoutSeconds(null, 60), 60);
+assert.equal(normalizeCommandTimeoutSeconds('', 60), 60);
+assert.equal(normalizeCommandTimeoutSeconds('120', 60), 120);
+assert.equal(normalizeCommandTimeoutSeconds('0', 60), 1);
+assert.equal(normalizeCommandTimeoutSeconds('-30', 60), 1);
+assert.equal(normalizeCommandTimeoutSeconds('999', 60), 300);
+assert.equal(normalizeCommandTimeoutSeconds('abc', 60), null);
+assert.equal(normalizeCommandTimeoutSeconds('12', 'bad'), 12);
+
+console.log('Android AI tool round/timeout limit tests passed.');

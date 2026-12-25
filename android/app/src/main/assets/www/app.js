@@ -78,6 +78,18 @@ function fmtTime(ms) {
  * State
  * ========================================================================================== */
 const AI_MAX_TOOL_ROUNDS = 50;
+const AI_COMMAND_TIMEOUT_DEFAULT = 60;
+const AI_COMMAND_TIMEOUT_MIN = 1;
+const AI_COMMAND_TIMEOUT_MAX = 300;
+
+function normalizeCommandTimeoutSeconds(value, fallback) {
+    const base = Number.isFinite(Number(fallback)) ? Number(fallback) : AI_COMMAND_TIMEOUT_DEFAULT;
+    const parsed = value === null || value === undefined || String(value).trim() === ''
+        ? base
+        : Number.parseInt(String(value).trim(), 10);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.max(AI_COMMAND_TIMEOUT_MIN, Math.min(AI_COMMAND_TIMEOUT_MAX, parsed));
+}
 
 function countAiToolRounds(messages, sessionId) {
     if (!Array.isArray(messages)) return 0;
@@ -2441,7 +2453,14 @@ function toolCardHtml(entry, ti) {
         }
     }
     let actions = '';
+    let timeoutEditor = '';
     if (tool.status === 'pending') {
+        const timeoutValue = normalizeCommandTimeoutSeconds(tool.timeoutSeconds, AI_COMMAND_TIMEOUT_DEFAULT);
+        timeoutEditor = '<label class="tool-timeout">本次超时 ' +
+            '<input type="number" inputmode="numeric" min="' + AI_COMMAND_TIMEOUT_MIN +
+            '" max="' + AI_COMMAND_TIMEOUT_MAX + '" step="10" value="' + timeoutValue +
+            '" data-timeout-input="1" data-e="' + entry._idx + '" data-t="' + ti + '">' +
+            '<span>秒（1–300）</span></label>';
         actions = '<div class="tool-actions">' +
             '<button class="btn danger small" data-texec="0" data-e="' + entry._idx + '" data-t="' + ti + '">拒绝</button>' +
             '<button class="btn small" data-tcancel="1" data-e="' + entry._idx + '" data-t="' + ti + '">取消</button>' +
@@ -2482,7 +2501,7 @@ function toolCardHtml(entry, ti) {
         '<div class="tool-cmd">$ ' + esc(c.command) + '</div>' +
         toolRiskHtml(tool) +
         (c.explanation ? '<div class="tool-explain">' + esc(c.explanation) + '</div>' : '') +
-        actions + resultHtml + '</div>';
+        timeoutEditor + actions + resultHtml + '</div>';
 }
 
 function renderAi() {
@@ -2839,7 +2858,12 @@ function requestAi(preferredSessionId) {
         const entry = {
             type: 'assistant', content, model: (resp && resp.model) || '', target: targetLabel,
             sessionId, connectionId: target.connectionId,
-            tools: calls.map(c => ({ call: c, status: 'pending', risk: assessCommandRisk(c.command) }))
+            tools: calls.map(c => ({
+                call: c,
+                status: 'pending',
+                risk: assessCommandRisk(c.command),
+                timeoutSeconds: AI_COMMAND_TIMEOUT_DEFAULT
+            }))
         };
         ai.entries.push(entry);
         if (calls.length) {
@@ -2897,12 +2921,25 @@ function recordToolAudit(entry, tool, patch) {
     }
 }
 
-async function executeTool(entry, ti) {
+async function executeTool(entry, ti, entryIndex) {
     if (ai.executingTool || ai.requestInFlight) return;
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
     const sessionId = entry.sessionId || ai.pendingSession;
     const generation = ai.generation;
+    const timeoutInput = document.querySelector('[data-timeout-input="1"][data-e="' +
+        entryIndex + '"][data-t="' + ti + '"]');
+    const requestedTimeout = timeoutInput ? timeoutInput.value : tool.timeoutSeconds;
+    const timeoutSeconds = normalizeCommandTimeoutSeconds(requestedTimeout, AI_COMMAND_TIMEOUT_DEFAULT);
+    if (timeoutSeconds === null) {
+        toast('请输入 1–300 秒之间的整数超时时间。', 'error');
+        if (timeoutInput) {
+            timeoutInput.focus();
+            timeoutInput.select();
+        }
+        return;
+    }
+    tool.timeoutSeconds = timeoutSeconds;
     const risk = tool.risk || assessCommandRisk(tool.call.command);
     tool.risk = risk;
     if (risk.requiresExtraConfirmation || risk.level === 'L4') {
@@ -2943,7 +2980,11 @@ async function executeTool(entry, ti) {
     recordToolAudit(entry, tool, { approval: tool.approval, status: 'RUNNING' });
     updateAiInputState();
     renderAi();
-    call('sessions.exec', { sessionId, command: tool.call.command, timeoutSeconds: null }).then(result => {
+    call('sessions.exec', {
+        sessionId,
+        command: tool.call.command,
+        timeoutSeconds: tool.timeoutSeconds
+    }).then(result => {
         const failed = (exitCodeKnown(result) && result.exitCode !== 0) || result.timedOut;
         if (generation !== ai.generation) {
             recordToolAudit(entry, tool, {
@@ -3799,7 +3840,7 @@ function bindEvents() {
             const entry = ai.entries[parseInt(execBtn.dataset.e, 10)];
             const ti = parseInt(execBtn.dataset.t, 10);
             if (!entry) return;
-            if (execBtn.dataset.texec === '1') executeTool(entry, ti);
+            if (execBtn.dataset.texec === '1') executeTool(entry, ti, parseInt(execBtn.dataset.e, 10));
             else rejectTool(entry, ti);
             return;
         }
@@ -3875,7 +3916,11 @@ if (typeof module !== 'undefined' && module.exports) {
         aiComposerHint,
         countAiToolRounds,
         aiToolRoundLimitMessage,
+        normalizeCommandTimeoutSeconds,
         AI_MAX_TOOL_ROUNDS,
+        AI_COMMAND_TIMEOUT_DEFAULT,
+        AI_COMMAND_TIMEOUT_MIN,
+        AI_COMMAND_TIMEOUT_MAX,
         isFolderExpanded,
         toggleFolderExpansion,
         revealFolderPath

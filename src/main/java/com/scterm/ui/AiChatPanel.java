@@ -37,7 +37,10 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.event.DocumentEvent;
@@ -984,6 +987,7 @@ public class AiChatPanel extends JPanel {
         if (pending.done || executingTool || requestInFlight) {
             return;
         }
+        pending.timeoutSeconds = pending.card.readTimeoutSeconds();
         if (pending.risk.requiresExtraConfirmation()) {
             boolean confirmed = ConfirmDialog.show(this,
                     "确认执行高风险命令", riskConfirmationMessage(pending),
@@ -996,6 +1000,7 @@ public class AiChatPanel extends JPanel {
         pending.approval = pending.extraConfirmation ? "APPROVED_EXTRA_CONFIRM" : "APPROVED_ONCE";
         long gen = generation;
         String sessionId = pending.sessionId;
+        int timeoutSeconds = pending.timeoutSeconds;
         if (!workspace.hasSession(sessionId)) {
             String msg = "发起该命令的 SSH 会话已断开，命令未执行。";
             pending.done = true;
@@ -1042,7 +1047,7 @@ public class AiChatPanel extends JPanel {
         SwingWorker<ExecResult, Void> worker = new SwingWorker<>() {
             @Override
             protected ExecResult doInBackground() {
-                return context.sessions.exec(sessionId, command, null, consoleMirror);
+                return context.sessions.exec(sessionId, command, timeoutSeconds, consoleMirror);
             }
 
             @Override
@@ -1642,6 +1647,7 @@ public class AiChatPanel extends JPanel {
         boolean running;
         String approval = "PENDING";
         boolean extraConfirmation;
+        int timeoutSeconds;
         String resultContent = "";
         String rawOutput = "";
         boolean resultError;
@@ -1652,6 +1658,8 @@ public class AiChatPanel extends JPanel {
             this.connectionId = connectionId;
             this.targetName = targetName;
             this.risk = CommandRiskAnalyzer.assess(call.command());
+            this.timeoutSeconds = Math.max(1, Math.min(300,
+                    context.properties.getExecDefaultTimeoutSeconds()));
         }
     }
 
@@ -1663,6 +1671,7 @@ public class AiChatPanel extends JPanel {
         private final JButton executeBtn;
         private final JButton rejectBtn;
         private final JButton cancelBtn;
+        private final JSpinner timeoutSpinner;
 
         ToolCardView(PendingTool pending) {
             super(new BorderLayout(), new Color(0x0c1628), new Color(0x22344f), 12);
@@ -1715,6 +1724,20 @@ public class AiChatPanel extends JPanel {
                 inner.add(fullWidth(exp, 0, 7));
             }
 
+            JPanel timeoutRow = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 8, 0));
+            timeoutRow.add(Widgets.label("本次超时", 11.5f, Theme.TEXT_MUTED));
+            timeoutSpinner = new JSpinner(new SpinnerNumberModel(
+                    pending.timeoutSeconds, 1, 300, 10));
+            timeoutSpinner.setToolTipText("仅对本次命令生效，范围 1–300 秒；默认值来自全局命令超时配置");
+            JComponent timeoutEditor = timeoutSpinner.getEditor();
+            if (timeoutEditor instanceof JSpinner.DefaultEditor defaultEditor) {
+                defaultEditor.getTextField().setColumns(4);
+                defaultEditor.getTextField().setHorizontalAlignment(JTextField.RIGHT);
+            }
+            timeoutRow.add(timeoutSpinner);
+            timeoutRow.add(Widgets.label("秒（1–300）", 11f, Theme.TEXT_FAINT));
+            inner.add(fullWidth(timeoutRow, 0, 7));
+
             // Actions
             rejectBtn = Widgets.dangerButton("拒绝", Icons.of("x", 11, Theme.RED));
             rejectBtn.setToolTipText("拒绝执行该命令，并把拒绝结果反馈给 AI 继续分析");
@@ -1738,11 +1761,23 @@ public class AiChatPanel extends JPanel {
             badgeWrap.repaint();
         }
 
+        int readTimeoutSeconds() {
+            try {
+                timeoutSpinner.commitEdit();
+            } catch (java.text.ParseException ignored) {
+                // SpinnerNumberModel keeps the previous valid value when text is invalid.
+            }
+            Object value = timeoutSpinner.getValue();
+            int seconds = value instanceof Number number ? number.intValue() : pending.timeoutSeconds;
+            return Math.max(1, Math.min(300, seconds));
+        }
+
         void setExecuting() {
             setStatus("正在执行…", Theme.AMBER, Theme.alpha(Theme.AMBER, 30));
             executeBtn.setEnabled(false);
             rejectBtn.setEnabled(false);
             cancelBtn.setEnabled(false);
+            timeoutSpinner.setEnabled(false);
         }
 
         void setRejected(String resultText) {

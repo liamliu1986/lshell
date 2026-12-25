@@ -86,10 +86,13 @@ public class TerminalSessionManager {
         }
         SshTerminalSession session = require(sessionId);
         ConnectionRuntime connection = session.connectionRuntime();
-        int timeout = timeoutSeconds == null
-                ? properties.getExecDefaultTimeoutSeconds()
-                : Math.max(1, Math.min(300, timeoutSeconds));
+        int timeout = resolveTimeoutSeconds(timeoutSeconds, properties.getExecDefaultTimeoutSeconds());
         return sshClient.exec(connection, command, timeout);
+    }
+
+    static int resolveTimeoutSeconds(Integer requestedSeconds, int defaultSeconds) {
+        int base = requestedSeconds == null ? defaultSeconds : requestedSeconds;
+        return Math.max(1, Math.min(300, base));
     }
 
     public void closeSession(String sessionId) {

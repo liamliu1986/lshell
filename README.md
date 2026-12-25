@@ -233,7 +233,7 @@ com.lshell.android
 | --- | --- | --- | --- |
 | `scterm.dataDir` | `SCTERM_DATA_DIR` | `~/.scterm` | 本地数据目录 |
 | `scterm.connectTimeoutMs` | `SCTERM_CONNECT_TIMEOUT_MS` | `12000` | SSH 连接超时（毫秒） |
-| `scterm.execDefaultTimeoutSeconds` | `SCTERM_EXEC_TIMEOUT_SECONDS` | `60` | AI 批准命令的默认执行超时 |
+| `scterm.execDefaultTimeoutSeconds` | `SCTERM_EXEC_TIMEOUT_SECONDS` | `60` | AI 批准命令的默认执行超时；审批卡片可按单次命令改为 1–300 秒 |
 | `scterm.aiMaxToolRounds` | `SCTERM_AI_MAX_TOOL_ROUNDS` | `50` | 单会话自动工具循环上限，生效范围 `10–100` |
 | `scterm.updateMirror` | — | 内置镜像列表 | 更新包备用下载前缀，逗号分隔 |
 | `scterm.updateApiUrl` | — | GitHub Releases API | 测试或自建更新检查地址 |
