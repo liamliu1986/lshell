@@ -289,7 +289,7 @@
 - 桌面 `TerminalWorkspace.AiTarget` 增加稳定的 `connectionId` 键与 `savedOnly` 形态，候选合并在线标签和 `ConnectionService.list()` 中未打开的保存连接；`openConnection(..., reveal, callback)` 按 `connectionId` 复用连接中、已连接、失败/断开的标签，并在连接成功/失败/关闭时回调 AI 面板。
 - 桌面 `AiChatPanel` 固定目标从临时 `sessionId` 改为稳定目标键；发送消息时才按需建连，审批执行时若原会话已断开也按同一 `connectionId` 恢复；失败卡片记录 `SESSION_CONNECT_FAILED`，不切换目标。
 - Android `app.js` 新增候选合并、`@` 解析/消歧、`aiTargetKey`、`openAiSession` 与 `backgroundSessions`；按需 AI/审批会话不关闭当前活动终端，`sessions.exec` 可直接使用后台 `sessionId`，并提供后台会话关闭入口。
-- 自动化验证：桌面 `mvnw test` 共 **199** 项全部通过（`AiTargetMentionTest` 新增未打开连接、稳定键和禁止跨目标用例；`AiChatInputTest` 更新按需连接提示）；Android `android/test/*.test.cjs` 共 **7 组、15 tests** 全部通过，新增 `ai-mention-saved.test.cjs`；`node --check app.js`、`mvnw package`、`android/build-apk.ps1` release 构建与 `git diff --check` 均通过。
+- 自动化验证：桌面 `mvnw test` 共 **199** 项全部通过（`AiTargetMentionTest` 新增未打开连接、稳定键和禁止跨目标用例；`AiChatInputTest` 更新按需连接提示）；Android `android/test/*.test.cjs` 共 **7 组、15 tests** 全部通过，新增 `ai-mention-saved.test.cjs`；`node --check app.js`、`mvnw package`、`android/build-apk.ps1` release 构建、`packaging/linux/build-deb.ps1` Ubuntu `.deb` 打包与 `git diff --check` 均通过。
 - 仍需真机/真实设备手工验收：未打开 A 的完整 AI 查询、取消发送时确认无 SSH 连接、错误密码/未知主机密钥/网络不可达提示，以及 Android 后台会话在真机上的关闭、断开和提升为终端体验；自动化测试不连接真实设备或使用设备凭据。
 
 ### 3.2 获取真实工作目录
