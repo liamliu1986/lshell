@@ -104,6 +104,28 @@ class AuditServiceTest {
     }
 
     @Test
+    void recordsFileUploadMetadataWithoutScriptBody() {
+        AuditService service = new AuditService(tempDir, AppStore.createMapper());
+        AuditRecord upload = new AuditRecord(
+                "upload-1", 4000, "c1", "Web-1", "s1", null,
+                "上传脚本：/srv/check.sh", "FILE_TRANSFER", "脚本上传",
+                List.of("path=/srv/check.sh; sha256=abc"), false,
+                "UPLOAD_CONFIRMED", "SUCCESS", null, null, false, null,
+                12, false, null, "FILE_UPLOAD",
+                "path=/srv/check.sh; sha256=abc; bytes=12; backup=/srv/check.old.sh");
+
+        service.record(upload);
+        List<AuditRecord> records = service.query(null, null, "SUCCESS", "check.sh", 10);
+
+        assertEquals(1, records.size());
+        assertEquals("FILE_UPLOAD", records.get(0).eventType());
+        assertTrue(records.get(0).detail().contains("backup=/srv/check.old.sh"));
+        String markdown = service.toMarkdown(records);
+        assertTrue(markdown.contains("FILE_UPLOAD"));
+        assertTrue(markdown.contains("backup=/srv/check.old.sh"));
+    }
+
+    @Test
     void createsAuditFileInsideDataDirectory() {
         AuditService service = new AuditService(tempDir, new ObjectMapper());
         assertTrue(service.file().normalize().startsWith(tempDir.resolve("audit").normalize()));

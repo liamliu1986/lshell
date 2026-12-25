@@ -64,6 +64,11 @@ import java.util.List;
  */
 public class MarkdownView extends JComponent {
 
+    /** 用户点击代码块动作时回调；回调只携带代码文本与语言，不直接执行命令。 */
+    public interface CodeBlockAction {
+        void act(String code, String language);
+    }
+
     private static final Parser PARSER = Parser.builder()
             .extensions(List.of(TablesExtension.create(), StrikethroughExtension.create()))
             .build();
@@ -88,7 +93,8 @@ public class MarkdownView extends JComponent {
     private final List<VisualBar> bars = new ArrayList<>();
     private final List<VisualMarker> markers = new ArrayList<>();
     private final List<SelectableRow> selectableRows = new ArrayList<>();
-    private final List<JButton> codeCopyButtons = new ArrayList<>();
+    private final List<JButton> codeActionButtons = new ArrayList<>();
+    private CodeBlockAction codeBlockAction;
     private String markdown = "";
     private int laidOutWidth = -1;
     private int contentHeight = 0;
@@ -274,6 +280,11 @@ public class MarkdownView extends JComponent {
             }
         }
         return plainText().length();
+    }
+
+    public void setCodeBlockAction(CodeBlockAction codeBlockAction) {
+        this.codeBlockAction = codeBlockAction;
+        setMarkdown(markdown);
     }
 
     public void setMarkdown(String markdown) {
@@ -719,10 +730,10 @@ public class MarkdownView extends JComponent {
         bars.clear();
         markers.clear();
         selectableRows.clear();
-        for (JButton button : codeCopyButtons) {
+        for (JButton button : codeActionButtons) {
             remove(button);
         }
-        codeCopyButtons.clear();
+        codeActionButtons.clear();
 
         int contentWidth = safeWidth - 2;
         int y = 2;
@@ -796,17 +807,28 @@ public class MarkdownView extends JComponent {
                             monoFm.getAscent(), lineH, codeLine.text(), monoFm,
                             any && i == 0, codeLine.sourceLineStart()));
                 }
-                JButton copyCode = smallCopyButton("复制代码");
-                copyCode.setBounds(boxX + boxW - 82, y + 4, 70, 20);
+                String normalizedCode = normalizeCodeForCopy(cb.text());
+                JButton copyCode = smallCodeButton("复制代码", 70);
+                JButton uploadCode = smallCodeButton("上传为脚本", 82);
+                int actionWidth = codeBlockAction == null ? 70 : 160;
+                int actionX = boxX + boxW - actionWidth - 8;
+                copyCode.setBounds(actionX + (codeBlockAction == null ? 0 : 90), y + 4, 70, 20);
                 copyCode.addActionListener(e -> {
-                    copyText(normalizeCodeForCopy(cb.text()));
+                    copyText(normalizedCode);
                     copyCode.setText("已复制");
                     Timer reset = new Timer(1200, event -> copyCode.setText("复制代码"));
                     reset.setRepeats(false);
                     reset.start();
                 });
                 add(copyCode);
-                codeCopyButtons.add(copyCode);
+                codeActionButtons.add(copyCode);
+                if (codeBlockAction != null) {
+                    uploadCode.setBounds(actionX, y + 4, 82, 20);
+                    uploadCode.setToolTipText("打开上传预览；不会自动执行脚本");
+                    uploadCode.addActionListener(e -> codeBlockAction.act(normalizedCode, cb.lang()));
+                    add(uploadCode);
+                    codeActionButtons.add(uploadCode);
+                }
                 if (cb.barX() >= 0) {
                     bars.add(new VisualBar(3 + cb.barX(), blockStart, y + boxH));
                 }
@@ -843,7 +865,7 @@ public class MarkdownView extends JComponent {
         return normalized;
     }
 
-    private static JButton smallCopyButton(String text) {
+    private static JButton smallCodeButton(String text, int width) {
         JButton button = new JButton(text);
         button.setFont(Theme.ui(10.5f));
         button.setForeground(Theme.TEXT_MUTED);
@@ -852,6 +874,7 @@ public class MarkdownView extends JComponent {
         button.setContentAreaFilled(false);
         button.setOpaque(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setPreferredSize(new Dimension(width, 20));
         button.setToolTipText("复制原始代码，不包含按钮或行号");
         return button;
     }

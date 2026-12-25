@@ -100,6 +100,14 @@ public class MainFrame extends JFrame {
 
         // ---- Right AI chat ----
         chatPanel = new AiChatPanel(context, workspace, toasts, this::openSettings);
+        chatPanel.setScriptUploadHandler((target, plan, content, onSuccess, onError) -> {
+            SshTerminalSession session = workspace.sessionForId(target.sessionId());
+            if (session == null || !session.isConnected()) {
+                onError.accept(new IllegalStateException("目标 SSH 会话不存在或已断开；脚本未上传"));
+                return;
+            }
+            filePanel.uploadScriptText(session, plan, content, onSuccess, onError);
+        });
 
         JPanel center = new JPanel(new BorderLayout());
         center.setOpaque(true);

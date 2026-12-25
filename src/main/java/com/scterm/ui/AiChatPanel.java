@@ -18,6 +18,9 @@ import com.scterm.ssh.ExecListener;
 import com.scterm.security.CommandRiskAnalyzer;
 import com.scterm.security.CommandRiskAnalyzer.Assessment;
 import com.scterm.security.CommandRiskAnalyzer.Level;
+import com.scterm.transfer.RemoteScriptUploadPlan;
+import com.scterm.transfer.RemoteScriptUploadResult;
+import com.scterm.transfer.RemoteScriptUploads;
 import com.scterm.ui.TerminalWorkspace.AiTarget;
 import com.scterm.ui.Widgets.CardPanel;
 
@@ -69,6 +72,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 
@@ -83,6 +87,13 @@ public class AiChatPanel extends JPanel {
     private final ToastStack toasts;
     private final Runnable onOpenSettings;
     private final int maxToolRounds;
+    private ScriptUploadHandler scriptUploadHandler;
+
+    /** 由主窗口装配：把上传计划交给持有 SFTP 通道的文件面板执行。 */
+    public interface ScriptUploadHandler {
+        void upload(AiTarget target, RemoteScriptUploadPlan plan, String content,
+                    Consumer<RemoteScriptUploadResult> onSuccess, Consumer<Exception> onError);
+    }
 
     private final ScrollableColumn messages = new ScrollableColumn();
     private final JScrollPane scroll;
@@ -314,6 +325,10 @@ public class AiChatPanel extends JPanel {
     }
 
     // ---- Public API ------------------------------------------------------------------------
+
+    public void setScriptUploadHandler(ScriptUploadHandler scriptUploadHandler) {
+        this.scriptUploadHandler = scriptUploadHandler;
+    }
 
     /** Re-reads routing configuration and updates the model chip / banner. */
     public void refreshModel() {
@@ -888,6 +903,140 @@ public class AiChatPanel extends JPanel {
         history.add(ChatTurnDto.user(trimmed, target.fullLabel(),
                 target.sessionId(), target.connectionId()));
         beginAiRequest(target, generation);
+    }
+
+    private void openScriptUpload(AiTarget target, String code, String language) {
+        if (target == null || scriptUploadHandler == null) {
+            addSystemNotice("当前窗口尚未装配脚本上传能力；代码未上传。", null);
+            return;
+        }
+        if (target.sessionId() != null && workspace.hasSession(target.sessionId())) {
+            showScriptUploadDialog(target, target.sessionId(), code, language);
+            return;
+        }
+        if (target.connectionId() == null) {
+            addSystemNotice("目标 SSH 会话已断开，且缺少保存的连接信息；代码未上传。", null);
+            return;
+        }
+        AiTarget saved = workspace.savedAiTarget(target.connectionId());
+        if (saved == null) {
+            addSystemNotice("保存的目标连接已被删除；代码未上传，也不会改发到其他连接。", null);
+            return;
+        }
+        addSystemNotice("正在连接 " + saved.fullLabel() + "，连接成功后再确认上传目录。", null);
+        workspace.openConnection(context.connections.get(saved.connectionId()), false,
+                (sessionId, error) -> SwingUtilities.invokeLater(() -> {
+                    if (error != null || sessionId == null || !workspace.hasSession(sessionId)) {
+                        addSystemNotice("无法按需连接到 " + saved.fullLabel() + "："
+                                + friendlyError(error == null ? new IllegalStateException("连接未建立") : error)
+                                + "。代码未上传，也没有改发到其他连接。", null);
+                        return;
+                    }
+                    AiTarget connected = workspace.aiTarget(sessionId);
+                    showScriptUploadDialog(connected == null ? target : connected, sessionId, code, language);
+                }));
+    }
+
+    private void showScriptUploadDialog(AiTarget target, String sessionId, String code, String language) {
+        String initialDir = workspace.workingDirectoryForSession(sessionId);
+        ScriptUploadDialog.Result dialogResult = ScriptUploadDialog.show(this, target.fullLabel(),
+                initialDir, RemoteScriptUploads.defaultFileName(language), language, code);
+        if (dialogResult == null) {
+            return;
+        }
+        RemoteScriptUploadPlan dialogPlan = dialogResult.plan();
+        RemoteScriptUploadPlan plan = new RemoteScriptUploadPlan(
+                target.connectionId(), target.label(), sessionId,
+                dialogPlan.remoteDirectory(), dialogPlan.fileName(), dialogPlan.remotePath(),
+                dialogPlan.sizeBytes(), dialogPlan.sha256(), dialogPlan.conflictPolicy(),
+                dialogPlan.addExecutePermission(), dialogPlan.chmodCommand());
+        AiTarget effectiveTarget = new AiTarget(sessionId, target.connectionId(), target.name(),
+                target.description(), target.group(), false);
+        scriptUploadHandler.upload(effectiveTarget, plan, code,
+                result -> SwingUtilities.invokeLater(() -> {
+                    recordUploadAudit(plan, result, "SUCCESS", null);
+                    if (dialogResult.runAfterUpload()) {
+                        prepareUploadedScriptExecution(effectiveTarget, plan, result);
+                    } else {
+                        toasts.success("脚本已上传：" + result.remotePath());
+                        addSystemNotice("脚本已上传到 " + result.remotePath()
+                                + "。上传动作不会自动执行；你可以在终端检查后手动运行，或在 AI 中另行请求批准执行。", null);
+                    }
+                }),
+                error -> SwingUtilities.invokeLater(() -> {
+                    recordUploadAudit(plan, null, "FAILED", friendlyError(error));
+                    toasts.error("脚本上传失败：" + friendlyError(error));
+                }));
+    }
+
+    private void prepareUploadedScriptExecution(AiTarget target, RemoteScriptUploadPlan plan,
+                                                RemoteScriptUploadResult result) {
+        String command = plan.addExecutePermission()
+                ? plan.chmodCommand() + " && " + RemoteScriptUploads.shellQuote(result.remotePath())
+                : RemoteScriptUploads.shellQuote(result.remotePath());
+        boolean confirmed = ConfirmDialog.show(this, "确认执行刚上传的脚本",
+                "文件已上传到：\n" + result.remotePath()
+                        + "\n\n即将在目标连接执行以下命令：\n" + command
+                        + "\n\n该命令仍需经过风险确认；取消后脚本仍保留在远端，但不会运行。",
+                "我已核对，继续风险确认", false);
+        if (!confirmed) {
+            addSystemNotice("已取消上传后的执行；脚本保留在 " + result.remotePath() + "，本次未运行。", null);
+            return;
+        }
+        ToolCallDto call = new ToolCallDto("upload_run_" + UUID.randomUUID().toString().substring(0, 8),
+                "run_command", command, "执行刚上传的脚本");
+        PendingTool pending = new PendingTool(call, target.sessionId(), target.connectionId(), target.label());
+        JPanel host = new JPanel();
+        host.setOpaque(false);
+        host.setLayout(new BoxLayout(host, BoxLayout.Y_AXIS));
+        pending.card = new ToolCardView(pending);
+        host.add(fullWidth(pending.card, 8, 0));
+        messages.add(fullWidth(host, 0, 12));
+        messages.revalidate();
+        messages.repaint();
+        scrollToBottom();
+        recordAudit(pending, "PENDING", "WAITING_APPROVAL", null, null, null, null, null, null);
+        batch.add(pending);
+        awaitingApproval = true;
+        updateInputState();
+    }
+
+    private void recordUploadAudit(RemoteScriptUploadPlan plan, RemoteScriptUploadResult result,
+                                   String status, String errorMessage) {
+        try {
+            String detail = result == null ? "" : "path=" + result.remotePath()
+                    + "; sha256=" + result.sha256()
+                    + "; bytes=" + result.sizeBytes()
+                    + "; policy=" + result.conflictPolicy()
+                    + (result.backupPath() == null ? "" : "; backup=" + result.backupPath())
+                    + "; chmod=" + result.executePermissionAdded();
+            AuditRecord record = new AuditRecord(
+                    "audit_" + UUID.randomUUID().toString().replace("-", ""),
+                    System.currentTimeMillis(),
+                    plan.connectionId(),
+                    plan.connectionName(),
+                    plan.sessionId(),
+                    null,
+                    "上传脚本：" + plan.remotePath(),
+                    "FILE_TRANSFER",
+                    "脚本上传",
+                    List.of(),
+                    false,
+                    "UPLOAD_CONFIRMED",
+                    status,
+                    null,
+                    null,
+                    false,
+                    null,
+                    (int) Math.min(Integer.MAX_VALUE, plan.sizeBytes()),
+                    false,
+                    errorMessage,
+                    "FILE_UPLOAD",
+                    detail);
+            context.audit.recordAsync(record);
+        } catch (RuntimeException ignored) {
+            // 审计失败不改变上传结果。
+        }
     }
 
     private void beginAiRequest(AiTarget requestedTarget, long requestGeneration) {
@@ -1610,6 +1759,8 @@ public class AiChatPanel extends JPanel {
         if (content != null && !content.isBlank()) {
             MarkdownView view = new MarkdownView(content);
             view.setAlignmentX(Component.LEFT_ALIGNMENT);
+            final AiTarget messageTarget = target;
+            view.setCodeBlockAction((code, language) -> openScriptUpload(messageTarget, code, language));
             column.add(fullWidth(view, 1, noTools ? 0 : 4));
         } else if (noTools) {
             JLabel empty = Widgets.label("（AI 未返回内容）", 12.5f, Theme.TEXT_MUTED);

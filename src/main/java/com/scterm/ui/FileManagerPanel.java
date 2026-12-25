@@ -6,6 +6,10 @@ import com.jcraft.jsch.SftpException;
 import com.jcraft.jsch.SftpProgressMonitor;
 import com.scterm.monitor.SystemMetricsCollector;
 import com.scterm.ssh.SshTerminalSession;
+import com.scterm.transfer.RemoteScriptUploadPlan;
+import com.scterm.transfer.RemoteScriptUploadResult;
+import com.scterm.transfer.RemoteScriptUploadService;
+import com.scterm.transfer.RemoteScriptUploads;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -56,6 +60,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Vector;
+import java.util.function.Consumer;
 
 /**
  * SFTP file browser for the active SSH session: navigate remote directories,
@@ -789,6 +794,61 @@ public class FileManagerPanel extends JPanel {
     }
 
     // ---- Upload / download -----------------------------------------------------------------
+
+    /**
+     * Uploads in-memory script content through the SFTP channel owned by this panel's session.
+     * The panel remains the single owner/cache of that SFTP channel.
+     */
+    public void uploadScriptText(SshTerminalSession target, RemoteScriptUploadPlan plan, String content,
+                                 Consumer<RemoteScriptUploadResult> onSuccess,
+                                 Consumer<Exception> onError) {
+        if (target == null || target.isTerminated()) {
+            onError.accept(new IllegalStateException("目标 SSH 会话不存在或已断开"));
+            return;
+        }
+        if (busy) {
+            onError.accept(new IllegalStateException("文件面板正在处理其他传输任务"));
+            return;
+        }
+        if (session != target) {
+            setSession(target);
+        }
+        busy = true;
+        updateActionState();
+        showProgress("准备上传脚本…", 0);
+        new SwingWorker<RemoteScriptUploadResult, Void>() {
+            @Override
+            protected RemoteScriptUploadResult doInBackground() throws Exception {
+                ChannelSftp channel = ensureSftp(target);
+                return RemoteScriptUploadService.uploadText(channel, plan, content);
+            }
+
+            @Override
+            protected void done() {
+                busy = false;
+                hideProgress();
+                try {
+                    RemoteScriptUploadResult result = get();
+                    currentPath = RemoteScriptUploads.normalizeDirectory(plan.remoteDirectory());
+                    pathConfirmed = true;
+                    pathPinned = true;
+                    pathField.setText(currentPath);
+                    statusLabel.setText("已上传脚本：" + result.remotePath());
+                    statusLabel.setForeground(Theme.TEXT_SOFT);
+                    updateActionState();
+                    loadDirectory(currentPath, true, true);
+                    onSuccess.accept(result);
+                } catch (Exception ex) {
+                    Exception error = ex instanceof java.util.concurrent.ExecutionException ee
+                            && ee.getCause() instanceof Exception cause ? cause : ex;
+                    statusLabel.setText("脚本上传失败：" + rootMessage(error));
+                    statusLabel.setForeground(Theme.RED);
+                    updateActionState();
+                    onError.accept(error);
+                }
+            }
+        }.execute();
+    }
 
     private void chooseAndUpload() {
         if (session == null || busy) {

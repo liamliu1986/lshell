@@ -158,6 +158,8 @@ public final class AuditService {
             predicate = predicate.and(record -> contains(record.command(), text)
                     || contains(record.connectionName(), text)
                     || contains(record.errorMessage(), text)
+                    || contains(record.detail(), text)
+                    || contains(record.eventType(), text)
                     || contains(record.toolCallId(), text));
         }
         if (sinceEpochMillis != null) {
@@ -188,7 +190,7 @@ public final class AuditService {
         sb.append("# Smartchat Term 命令审计报告\n\n");
         sb.append("- 生成时间：").append(TIME_FORMAT.format(Instant.now())).append('\n');
         sb.append("- 记录数量：").append(items.size()).append('\n');
-        sb.append("- 说明：报告只包含命令、目标、风险、审批、执行状态和输出长度；不包含远程输出正文。\n\n");
+        sb.append("- 说明：报告只包含命令/动作、目标、风险、审批、执行状态、输出长度和上传元数据；不包含远程输出或脚本正文。\n\n");
         if (items.isEmpty()) {
             sb.append("当前筛选条件下没有审计记录。\n");
             return sb.toString();
@@ -210,6 +212,10 @@ public final class AuditService {
             if (r.errorMessage() != null && !r.errorMessage().isBlank()) {
                 sb.append("\n> 错误：").append(r.errorMessage().replace("\n", " ")).append("\n");
             }
+            if (r.detail() != null && !r.detail().isBlank()) {
+                sb.append("\n> 详情（").append(display(r.eventType())).append("）：")
+                        .append(r.detail().replace("\n", " ")).append("\n");
+            }
         }
         return sb.toString();
     }
@@ -218,6 +224,11 @@ public final class AuditService {
         long timestamp = r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis();
         String command = clip(r.command(), MAX_COMMAND_LENGTH);
         String error = clip(r.errorMessage(), MAX_ERROR_LENGTH);
+        String detail = clip(r.detail(), 4_000);
+        String eventType = safe(r.eventType());
+        if (eventType == null || eventType.isBlank()) {
+            eventType = "COMMAND";
+        }
         String id = r.id() == null || r.id().isBlank()
                 ? "audit_" + UUID.randomUUID().toString().replace("-", "")
                 : r.id();
@@ -225,7 +236,7 @@ public final class AuditService {
                 r.sessionId(), r.toolCallId(), command, safe(r.riskLevel()), safe(r.riskLabel()),
                 r.riskReasons(), r.compound(), safe(r.approval()), safe(r.status()), r.exitCode(),
                 r.exitCodeKnown(), r.timedOut(), r.durationMs(), r.outputLength(),
-                r.outputTruncated(), error);
+                r.outputTruncated(), error, eventType, detail);
     }
 
     private static boolean contains(String value, String lowerNeedle) {

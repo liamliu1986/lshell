@@ -437,6 +437,12 @@ public class TerminalWorkspace extends JPanel {
         return tab == null ? null : toAiTarget(tab, sessionId);
     }
 
+    /** Returns the live SSH shell for a specific tab, or {@code null} if unavailable. */
+    public SshTerminalSession sessionForId(String sessionId) {
+        TerminalTab tab = tabForSession(sessionId);
+        return tab == null || tab.pane == null ? null : tab.pane.session();
+    }
+
     private TerminalTab tabForSession(String sessionId) {
         if (sessionId == null) {
             return null;

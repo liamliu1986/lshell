@@ -27,6 +27,7 @@ val syncSharedSources = tasks.register<Sync>("syncSharedSources") {
             "com/scterm/security/**",
             "com/scterm/store/**",
             "com/scterm/service/**",
+            "com/scterm/transfer/**",
             "com/scterm/update/UpdateSupport.java",
             "com/scterm/monitor/**",
             "com/scterm/ssh/KnownHostsRepository.java",
