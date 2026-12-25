@@ -64,7 +64,7 @@ sudo apt install ./Scterm-Ubuntu-0.6.1-amd64.deb
 ## 校验信息
 
 ```text
-Scterm-Setup-0.6.1.exe          SHA-256: 37a195af69ebfb78f10c62416296793e9e8f7cebb61e66374111bca1240d4252
+Scterm-Setup-0.6.1.exe          SHA-256: e3357acb6f58b5e1bee5e5148d62daa250c37bd32a2ae56e63ae01bb36857eeb
                                 大小: 29,076,176 字节
 Scterm-Android-0.6.1.apk        SHA-256: 51955dfb172c40b9cdb52d5e4ec90bc5e454ea3437e1ea3dd649db0b54941830
                                 大小: 4,239,538 字节
