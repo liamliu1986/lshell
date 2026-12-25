@@ -88,11 +88,17 @@ public class AiChatPanel extends JPanel {
     private final Runnable onOpenSettings;
     private final int maxToolRounds;
     private ScriptUploadHandler scriptUploadHandler;
+    private ScriptDirectoryBrowser scriptDirectoryBrowser;
 
     /** 由主窗口装配：把上传计划交给持有 SFTP 通道的文件面板执行。 */
     public interface ScriptUploadHandler {
         void upload(AiTarget target, RemoteScriptUploadPlan plan, String content,
                     Consumer<RemoteScriptUploadResult> onSuccess, Consumer<Exception> onError);
+    }
+
+    /** 由主窗口装配：浏览目标连接上的远程目录。 */
+    public interface ScriptDirectoryBrowser {
+        String browse(AiTarget target, String initialPath);
     }
 
     private final ScrollableColumn messages = new ScrollableColumn();
@@ -166,6 +172,10 @@ public class AiChatPanel extends JPanel {
         newChat.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
         newChat.addActionListener(e -> newChat());
+        JButton uploadLocalScript = Widgets.iconButton(Icons.of("upload", 16, Theme.TEXT_MUTED), "选择本地脚本并上传到当前目标");
+        uploadLocalScript.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
+                + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
+        uploadLocalScript.addActionListener(e -> chooseLocalScriptForUpload());
         JButton exportChat = Widgets.iconButton(Icons.of("download", 16, Theme.TEXT_MUTED), "复制或导出整个对话");
         exportChat.putClientProperty(Widgets.STYLE, "arc: 9; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
                 + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
@@ -182,6 +192,7 @@ public class AiChatPanel extends JPanel {
                 + " background: #0d1526; hoverBackground: #16243d; pressedBackground: #101b30; margin: 0, 0, 0, 0;");
         settings.addActionListener(e -> this.onOpenSettings.run());
         headerActions.add(newChat);
+        headerActions.add(uploadLocalScript);
         headerActions.add(exportChat);
         headerActions.add(settings);
         header.add(headerActions, BorderLayout.EAST);
@@ -328,6 +339,10 @@ public class AiChatPanel extends JPanel {
 
     public void setScriptUploadHandler(ScriptUploadHandler scriptUploadHandler) {
         this.scriptUploadHandler = scriptUploadHandler;
+    }
+
+    public void setScriptDirectoryBrowser(ScriptDirectoryBrowser scriptDirectoryBrowser) {
+        this.scriptDirectoryBrowser = scriptDirectoryBrowser;
     }
 
     /** Re-reads routing configuration and updates the model chip / banner. */
@@ -906,12 +921,45 @@ public class AiChatPanel extends JPanel {
     }
 
     private void openScriptUpload(AiTarget target, String code, String language) {
+        prepareScriptUpload(target, code, RemoteScriptUploads.defaultFileName(language), language);
+    }
+
+    private void chooseLocalScriptForUpload() {
+        AiTarget selected = currentTarget();
+        if (selected == null) {
+            addSystemNotice("未选择目标连接；请先连接服务器，或使用 @ 选择目标后再上传本地脚本。", null);
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("选择要上传到 " + selected.label() + " 的本地脚本");
+        chooser.setMultiSelectionEnabled(false);
+        chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File file = chooser.getSelectedFile();
+        if (file == null || !file.isFile()) {
+            return;
+        }
+        if (file.length() > 2L * 1024 * 1024) {
+            addSystemNotice("脚本文件超过 2 MB；为避免把大型文件读入 AI 上传预览，本次未上传。请使用文件面板上传。", null);
+            return;
+        }
+        try {
+            String code = FileIo.readString(file.toPath(), StandardCharsets.UTF_8);
+            prepareScriptUpload(selected, code, file.getName(), file.getName());
+        } catch (Exception ex) {
+            addSystemNotice("读取本地脚本失败：" + friendlyError(ex), null);
+        }
+    }
+
+    private void prepareScriptUpload(AiTarget target, String code, String initialFileName, String language) {
         if (target == null || scriptUploadHandler == null) {
             addSystemNotice("当前窗口尚未装配脚本上传能力；代码未上传。", null);
             return;
         }
         if (target.sessionId() != null && workspace.hasSession(target.sessionId())) {
-            showScriptUploadDialog(target, target.sessionId(), code, language);
+            showScriptUploadDialog(target, target.sessionId(), code, initialFileName, language);
             return;
         }
         if (target.connectionId() == null) {
@@ -933,14 +981,20 @@ public class AiChatPanel extends JPanel {
                         return;
                     }
                     AiTarget connected = workspace.aiTarget(sessionId);
-                    showScriptUploadDialog(connected == null ? target : connected, sessionId, code, language);
+                    showScriptUploadDialog(connected == null ? target : connected, sessionId,
+                            code, initialFileName, language);
                 }));
     }
 
-    private void showScriptUploadDialog(AiTarget target, String sessionId, String code, String language) {
+    private void showScriptUploadDialog(AiTarget target, String sessionId, String code,
+                                        String initialFileName, String language) {
         String initialDir = workspace.workingDirectoryForSession(sessionId);
+        String suggestedName = initialFileName == null || initialFileName.isBlank()
+                ? RemoteScriptUploads.defaultFileName(language) : initialFileName;
+        ScriptUploadDialog.DirectoryBrowser browser = scriptDirectoryBrowser == null ? null
+                : initialPath -> scriptDirectoryBrowser.browse(target, initialPath);
         ScriptUploadDialog.Result dialogResult = ScriptUploadDialog.show(this, target.fullLabel(),
-                initialDir, RemoteScriptUploads.defaultFileName(language), language, code);
+                initialDir, suggestedName, language, code, browser);
         if (dialogResult == null) {
             return;
         }

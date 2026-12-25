@@ -37,7 +37,13 @@ public final class ScriptUploadDialog extends JDialog {
     public record Result(RemoteScriptUploadPlan plan, boolean runAfterUpload) {
     }
 
+    /** 由主窗口装配：打开远程 SFTP 目录选择器并返回绝对目录；取消时返回原值或 null。 */
+    public interface DirectoryBrowser {
+        String browse(String initialPath);
+    }
+
     private final String content;
+    private final DirectoryBrowser directoryBrowser;
     private final JTextField directoryField = Widgets.textField("/path");
     private final JTextField fileNameField = Widgets.textField("script.sh");
     private final JComboBox<String> policyCombo = new JComboBox<>(new String[]{
@@ -52,9 +58,11 @@ public final class ScriptUploadDialog extends JDialog {
     private Result result;
 
     private ScriptUploadDialog(Window owner, Component parent, String targetLabel, String initialDirectory,
-                               String initialFileName, String language, String content) {
+                               String initialFileName, String language, String content,
+                               DirectoryBrowser directoryBrowser) {
         super(owner, "上传脚本到指定连接", DEFAULT_MODALITY_TYPE);
         this.content = content == null ? "" : content;
+        this.directoryBrowser = directoryBrowser;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setResizable(true);
 
@@ -73,10 +81,11 @@ public final class ScriptUploadDialog extends JDialog {
     }
 
     public static Result show(Component parent, String targetLabel, String initialDirectory,
-                              String initialFileName, String language, String content) {
+                              String initialFileName, String language, String content,
+                              DirectoryBrowser directoryBrowser) {
         Window owner = SwingUtilities.getWindowAncestor(parent);
         ScriptUploadDialog dialog = new ScriptUploadDialog(owner, parent, targetLabel, initialDirectory,
-                initialFileName, language, content);
+                initialFileName, language, content, directoryBrowser);
         dialog.setVisible(true);
         return dialog.result;
     }
@@ -92,7 +101,7 @@ public final class ScriptUploadDialog extends JDialog {
         gbc.insets = new Insets(4, 0, 4, 10);
 
         addRow(form, gbc, "目标连接", readOnlyValue(targetLabel));
-        addRow(form, gbc, "远程目录", directoryField);
+        addRow(form, gbc, "远程目录", buildDirectoryField());
 
         boolean directoryKnown = initialDirectory != null && !initialDirectory.isBlank();
         directoryField.setText(directoryKnown ? RemoteScriptUploads.normalizeDirectory(initialDirectory) : "");
@@ -156,6 +165,29 @@ public final class ScriptUploadDialog extends JDialog {
 
         refreshPreview();
         return form;
+    }
+
+    private JComponent buildDirectoryField() {
+        JPanel panel = new JPanel(new BorderLayout(6, 0));
+        panel.setOpaque(false);
+        panel.add(directoryField, BorderLayout.CENTER);
+        if (directoryBrowser != null) {
+            JButton browse = Widgets.secondaryButton("浏览…", null);
+            browse.addActionListener(e -> {
+                try {
+                    String selected = directoryBrowser.browse(directoryField.getText());
+                    if (selected != null && !selected.isBlank()) {
+                        directoryField.setText(RemoteScriptUploads.normalizeDirectory(selected));
+                    }
+                } catch (Exception ex) {
+                    javax.swing.JOptionPane.showMessageDialog(this,
+                            ex.getMessage() == null ? "无法打开远程目录浏览器" : ex.getMessage(),
+                            "目录浏览不可用", javax.swing.JOptionPane.WARNING_MESSAGE);
+                }
+            });
+            panel.add(browse, BorderLayout.EAST);
+        }
+        return panel;
     }
 
     private JComponent buildActions() {

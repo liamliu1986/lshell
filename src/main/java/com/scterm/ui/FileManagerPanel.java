@@ -795,6 +795,23 @@ public class FileManagerPanel extends JPanel {
 
     // ---- Upload / download -----------------------------------------------------------------
 
+    /** Opens the remote directory browser for the same live session used by script upload. */
+    public String chooseScriptDirectory(SshTerminalSession target, String initialPath) {
+        if (target == null || target.isTerminated()) {
+            throw new IllegalStateException("目标 SSH 会话不存在或已断开");
+        }
+        if (session != target) {
+            setSession(target);
+        }
+        try {
+            ChannelSftp channel = ensureSftp(target);
+            String base = initialPath == null || initialPath.isBlank() ? currentPath : initialPath;
+            return ScriptDirectoryChooser.show(this, channel, base == null ? "/" : base);
+        } catch (Exception ex) {
+            throw new IllegalStateException("打开远程目录浏览器失败：" + rootMessage(ex), ex);
+        }
+    }
+
     /**
      * Uploads in-memory script content through the SFTP channel owned by this panel's session.
      * The panel remains the single owner/cache of that SFTP channel.

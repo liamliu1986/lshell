@@ -108,6 +108,13 @@ public class MainFrame extends JFrame {
             }
             filePanel.uploadScriptText(session, plan, content, onSuccess, onError);
         });
+        chatPanel.setScriptDirectoryBrowser((target, initialPath) -> {
+            SshTerminalSession session = workspace.sessionForId(target.sessionId());
+            if (session == null || !session.isConnected()) {
+                throw new IllegalStateException("目标 SSH 会话不存在或已断开；无法浏览目录");
+            }
+            return filePanel.chooseScriptDirectory(session, initialPath);
+        });
 
         JPanel center = new JPanel(new BorderLayout());
         center.setOpaque(true);

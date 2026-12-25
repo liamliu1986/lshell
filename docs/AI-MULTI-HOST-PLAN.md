@@ -314,9 +314,9 @@
 
 ### 3.3 脚本上传到指定连接目录
 
-- [~] 支持从本地选择脚本，或把 AI 生成的代码块直接保存为远程脚本。
+- [x] 支持从本地选择脚本，或把 AI 生成的代码块直接保存为远程脚本。
 - [x] 上传前显示目标连接、绝对目录、文件名、大小和 SHA-256。
-- [~] 支持手动输入远程目录、浏览远程目录和新建目录。
+- [x] 支持手动输入远程目录、浏览远程目录和新建目录。
 - [x] 目标文件已存在时提供取消、覆盖、重命名和备份选项。
 - [x] 上传成功后可选择是否添加执行权限；该变更高亮展示。
 - [x] “只上传不执行”和“上传后执行”分开确认，执行前再次展示完整命令。
@@ -331,9 +331,10 @@
 - 桌面 `MarkdownView` 代码块新增“上传为脚本”回调；`AiChatPanel` 打开 `ScriptUploadDialog`，展示目标连接、可编辑绝对目录、文件名、大小、SHA-256、同名策略、执行位与 `chmod` 预览。未知 Shell cwd 时目录留空并显示警告，不预填或冒充家目录。
 - `AiChatPanel` 支持“只上传”和“上传并执行…”：后者先展示完整命令二次确认，再创建独立 `ToolCallDto` 风险卡片，走既有批准/风险/执行链路；上传与命令执行分别记录审计。
 - `AuditRecord` 增加兼容字段 `eventType/detail`，旧 20 参构造器与历史 JSONL 仍按 `COMMAND` 读取；上传成功/失败记录远程路径、SHA-256、字节数、冲突策略、备份路径和是否设置执行位，不记录脚本正文。
-- `FileManagerPanel` 增加共享 SFTP 通道上的内存脚本文本上传入口；上传后同步文件面板目录并刷新列表。Android Gradle 共享源码白名单已加入 `com/scterm/transfer/**`，`assembleDebug` 编译通过，但 Android 专用代码块按钮、`sftp.uploadText` 桥和 SAF 流程仍未实现。
+- `FileManagerPanel` 增加共享 SFTP 通道上的内存脚本文本上传入口和远程目录选择器；`ScriptDirectoryChooser` 支持列目录、双击进入、上一级、手动转到和新建远程目录，上传对话框可“浏览…”选择目录。AI 头部新增“选择本地脚本并上传”入口，本地 UTF-8 文本（上限 2 MB）复用同一预览、SHA-256、冲突策略和上传审计流程。
+- Android Gradle 共享源码白名单已加入 `com/scterm/transfer/**`，`assembleDebug` 编译通过，但 Android 专用代码块按钮、`sftp.uploadText` 桥和 SAF 流程仍未实现。
 - 验证：桌面 `mvnw test` 全量 **218 tests** 通过；`gradlew assembleDebug` 通过；Android `node --test android/test/*.test.cjs` 共 **19 tests** 通过；`git diff --check` 通过。
-- 待补齐：远程目录浏览选择器（当前支持手输，服务端可自动创建不存在的目录）、本地脚本选择后的同一预览/冲突/SHA 流程、AuditDialog 对 `FILE_UPLOAD` 类型的筛选/中文展示，以及 Android 对等流程和真机验收。
+- 待补齐：AuditDialog 对 `FILE_UPLOAD` 类型的筛选/中文展示、上传审计与后续执行审计的关联 ID、Android 对等流程和真机验收；本地大文件仍建议走文件面板二进制上传，不读入 AI 预览。
 
 ### 3.4 远程文件/日志作为 AI 上下文
 
