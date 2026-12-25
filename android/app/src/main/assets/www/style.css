@@ -246,10 +246,14 @@ a { color: var(--accent); }
 .ai-target-btn { min-width: 0; max-width: 72%; padding: 0; border: none; background: transparent; color: var(--accent); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .ai-target-btn.stale { color: var(--amber); }
 .ai-target-hint { color: var(--text-faint); font-size: 10px; white-space: nowrap; }
-.ai-mention { max-height: 170px; overflow-y: auto; margin: 0 0 6px; padding: 4px; background: #101c32; border: 1px solid var(--border-strong); border-radius: 10px; }
-.ai-mention-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 9px; border: none; border-radius: 7px; background: transparent; color: var(--text-soft); text-align: left; font-size: 12.5px; }
-.ai-mention-item.selected { background: #1b3150; }
-.ai-mention-item small { color: var(--text-muted); font-family: var(--mono); font-size: 10.5px; }
+.ai-mention { max-height: 210px; overflow-y: auto; margin: 0 0 6px; padding: 4px; background: #101c32; border: 1px solid var(--border-strong); border-radius: 10px; }
+.ai-mention-row { display: flex; align-items: stretch; gap: 4px; border-radius: 7px; }
+.ai-mention-row.selected { background: #1b3150; }
+.ai-mention-item { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 8px 9px; border: none; border-radius: 7px; background: transparent; color: var(--text-soft); text-align: left; font-size: 12.5px; }
+.ai-mention-item.selected, .ai-mention-row.selected .ai-mention-item { background: transparent; }
+.ai-mention-item small { overflow: hidden; max-width: 100%; color: var(--text-muted); font-family: var(--mono); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.ai-mention-close { align-self: center; width: 28px; height: 28px; margin-right: 5px; border: 1px solid var(--border-strong); border-radius: 7px; background: transparent; color: var(--text-muted); font-size: 17px; line-height: 1; }
+.ai-mention-close:hover { color: #fecaca; border-color: #b91c1c; background: rgba(220, 38, 38, .14); }
 .ai-input-card { background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: 12px; padding: 8px 9px 6px; }
 .ai-input-card:focus-within { border-color: var(--accent); }
 #ai-input { width: 100%; background: transparent; border: none; outline: none; resize: none; color: var(--text); font-size: 13.5px; line-height: 1.5; min-height: 40px; max-height: 110px; padding: 0; -webkit-user-select: text; user-select: text; }

@@ -13,13 +13,13 @@ final class AiTargetMention {
     static String format(AiTarget target, List<AiTarget> targets) {
         String base = "@" + target.name();
         boolean duplicateName = targets.stream()
-                .anyMatch(t -> t != null && !t.sessionId().equals(target.sessionId())
+                .anyMatch(t -> t != null && !t.key().equals(target.key())
                         && target.name().equals(t.name()));
         if (!duplicateName) {
             return base;
         }
         boolean duplicateDescription = targets.stream()
-                .anyMatch(t -> t != null && !t.sessionId().equals(target.sessionId())
+                .anyMatch(t -> t != null && !t.key().equals(target.key())
                         && target.name().equals(t.name())
                         && target.description().equals(t.description()));
         String suffix = target.description();
@@ -82,7 +82,7 @@ final class AiTargetMention {
             if (match == null) {
                 throw unknownMention(text, at);
             }
-            if (mentioned != null && !mentioned.sessionId().equals(match.sessionId())) {
+            if (mentioned != null && !mentioned.key().equals(match.key())) {
                 throw new IllegalArgumentException(
                         "一条消息只能指定一个目标连接；如需操作多台服务器，请分条发送。");
             }
@@ -96,8 +96,8 @@ final class AiTargetMention {
         while (end < text.length() && !isBoundary(text.charAt(end))) {
             end++;
         }
-        return new IllegalArgumentException("未找到已连接的目标连接 " + text.substring(at, end)
-                + "。请从 @ 列表选择；未打开的连接将在后续版本支持按需连接。");
+        return new IllegalArgumentException("未找到已保存或已连接的目标连接 " + text.substring(at, end)
+                + "。请从 @ 列表选择一个已有连接。");
     }
 
     private static AiTarget longestMatch(String text, int at, List<AiTarget> targets) {
@@ -121,7 +121,7 @@ final class AiTargetMention {
                 bestLength = mention.length();
                 ambiguous = false;
             } else if (mention.length() == bestLength && best != null
-                    && !best.sessionId().equals(target.sessionId())) {
+                    && !best.key().equals(target.key())) {
                 ambiguous = true;
             }
         }

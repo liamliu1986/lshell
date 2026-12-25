@@ -51,6 +51,30 @@ class AiTargetMentionTest {
     }
 
     @Test
+    void resolvesSavedConnectionWithoutSessionAndDoesNotFallBackToCurrent() {
+        AiTarget savedA = new AiTarget(null, "c-a", "未打开A", "ops@a.example:22", "默认", true);
+        AiTarget onlineB = target("s-b", "c-b", "当前B");
+        List<AiTarget> candidates = List.of(savedA, onlineB);
+
+        AiTarget resolved = AiTargetMention.resolve("@未打开A 查询版本", candidates, onlineB);
+
+        assertSame(savedA, resolved);
+        assertTrue(resolved.savedOnly());
+        assertEquals("c:c-a", resolved.key());
+        assertTrue(AiTargetMention.containsExplicit("@未打开A 查询版本", candidates));
+    }
+
+    @Test
+    void savedAndOnlineConnectionsUseStableKeysForConflictDetection() {
+        AiTarget savedA = new AiTarget(null, "c-a", "A", "ops@a.example:22", "默认", true);
+        AiTarget onlineB = target("s-b", "c-b", "B");
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> AiTargetMention.resolve("@A 和 @B 分别检查", List.of(savedA, onlineB), onlineB));
+        assertTrue(error.getMessage().contains("只能指定一个目标"));
+    }
+
+    @Test
     void rejectsUnknownLeadingMentionAndMultipleTargets() {
         IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
                 () -> AiTargetMention.resolve("@不存在 检查", List.of(wsAi), current));

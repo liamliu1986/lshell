@@ -104,7 +104,7 @@ public class AiChatPanel extends JPanel {
     private final List<PendingTool> batch = new ArrayList<>();
 
     /** Non-null after an explicit @/menu choice; null means follow the active terminal tab. */
-    private String pinnedSessionId;
+    private String pinnedTargetKey;
     private final Map<String, AiTarget> knownTargets = new HashMap<>();
     private int mentionStart = -1;
     private boolean updatingMention;
@@ -291,7 +291,8 @@ public class AiChatPanel extends JPanel {
                                                           boolean selected, boolean focused) {
                 super.getListCellRendererComponent(list, value, index, selected, focused);
                 if (value instanceof AiTarget target) {
-                    setText(target.label() + "  ·  " + target.description());
+                    setText(target.label() + "  ·  " + target.description()
+                            + (target.savedOnly() ? "  ·  未打开" : ""));
                 }
                 return this;
             }
@@ -367,7 +368,7 @@ public class AiChatPanel extends JPanel {
         history.clear();
         systemNotices.clear();
         knownTargets.clear();
-        pinnedSessionId = null;
+        pinnedTargetKey = null;
         hideMentionPopup();
         hideThinking();
         messages.removeAll();
@@ -469,22 +470,48 @@ public class AiChatPanel extends JPanel {
     // ---- Connection targeting --------------------------------------------------------------
 
     private AiTarget currentTarget() {
-        AiTarget target = pinnedSessionId != null
-                ? workspace.aiTarget(pinnedSessionId) : workspace.activeAiTarget();
-        if (target != null) {
-            knownTargets.put(target.sessionId(), target);
+        if (pinnedTargetKey == null) {
+            AiTarget active = workspace.activeAiTarget();
+            rememberTarget(active);
+            return active;
         }
+        AiTarget target = resolvePinnedTarget(pinnedTargetKey);
+        rememberTarget(target);
         return target;
     }
 
-    private AiTarget targetForRequest(String sessionId) {
-        AiTarget target = workspace.aiTarget(sessionId);
-        if (target == null) {
-            target = knownTargets.get(sessionId);
-        } else {
-            knownTargets.put(sessionId, target);
+    private AiTarget resolvePinnedTarget(String key) {
+        if (key == null) {
+            return null;
         }
-        return target;
+        if (key.startsWith("s:")) {
+            String sessionId = key.substring(2);
+            AiTarget live = workspace.aiTarget(sessionId);
+            return live != null ? live : knownTargets.get(key);
+        }
+        if (key.startsWith("c:")) {
+            String connectionId = key.substring(2);
+            for (AiTarget target : workspace.availableAiTargets()) {
+                if (connectionId.equals(target.connectionId())) {
+                    return target;
+                }
+            }
+            AiTarget saved = workspace.savedAiTarget(connectionId);
+            return saved != null ? saved : knownTargets.get(key);
+        }
+        return workspace.aiTarget(key);
+    }
+
+    private void rememberTarget(AiTarget target) {
+        if (target == null) {
+            return;
+        }
+        if (target.sessionId() != null) {
+            knownTargets.put("s:" + target.sessionId(), target);
+        }
+        if (target.connectionId() != null) {
+            knownTargets.put("c:" + target.connectionId(), target);
+        }
     }
 
     private void showTargetMenu() {
@@ -494,21 +521,23 @@ public class AiChatPanel extends JPanel {
         JMenuItem follow = new JMenuItem("跟随当前终端" + (active == null ? "（无已连接会话）" : "：" + active.label()));
         follow.setEnabled(active != null);
         follow.addActionListener(e -> {
-            pinnedSessionId = null;
+            pinnedTargetKey = null;
             updateInputState();
         });
         targetMenu.add(follow);
         targetMenu.addSeparator();
-        List<AiTarget> targets = workspace.availableAiTargets();
+        List<AiTarget> targets = workspace.aiTargetCandidates();
         if (targets.isEmpty()) {
-            JMenuItem empty = new JMenuItem("暂无已连接的终端");
+            JMenuItem empty = new JMenuItem("暂无已保存的服务器连接");
             empty.setEnabled(false);
             targetMenu.add(empty);
         }
         for (AiTarget target : targets) {
-            JMenuItem item = new JMenuItem(target.label() + "  ·  " + target.description());
+            String state = target.savedOnly() ? "（未打开，发送时连接）" : "";
+            JMenuItem item = new JMenuItem(target.label() + "  ·  " + target.description() + state);
             item.addActionListener(e -> {
-                pinnedSessionId = target.sessionId();
+                pinnedTargetKey = target.key();
+                rememberTarget(target);
                 updateInputState();
             });
             targetMenu.add(item);
@@ -517,13 +546,16 @@ public class AiChatPanel extends JPanel {
     }
 
     private void updateTargetButton(AiTarget target) {
-        if (pinnedSessionId != null) {
+        if (pinnedTargetKey != null) {
             if (target != null) {
-                targetButton.setText("目标：" + target.fullLabel() + " · 更改");
-                targetButton.setToolTipText("已固定到该连接；点击可切换目标或恢复跟随当前终端。");
+                String suffix = target.savedOnly() ? " · 未打开（发送时连接）" : " · 更改";
+                targetButton.setText("目标：" + target.fullLabel() + suffix);
+                targetButton.setToolTipText(target.savedOnly()
+                        ? "已选择保存连接；只有发送消息或批准命令时才会建立 SSH 会话。"
+                        : "已固定到该连接；点击可切换目标或恢复跟随当前终端。");
             } else {
-                targetButton.setText("目标：原连接已断开（点击切换）");
-                targetButton.setToolTipText("该目标会话已断开，请选择其他已连接终端，或重新连接后再试。");
+                targetButton.setText("目标：原连接已断开或已删除（点击切换）");
+                targetButton.setToolTipText("该目标会话已断开或连接已删除，请选择其他连接后再试。");
             }
             targetButton.setForeground(target == null ? Theme.AMBER : Theme.ACCENT_BRIGHT);
         } else if (target != null) {
@@ -575,7 +607,7 @@ public class AiChatPanel extends JPanel {
             }
         }
         String rawQuery = text.substring(at + 1, caret);
-        List<AiTarget> available = workspace.availableAiTargets();
+        List<AiTarget> available = workspace.aiTargetCandidates();
         String query = rawQuery.trim().toLowerCase(java.util.Locale.ROOT);
         if (!rawQuery.isEmpty() && AiTargetMention.resolveQuietly(text.substring(at, caret), available) != null) {
             hideMentionPopup();
@@ -664,7 +696,7 @@ public class AiChatPanel extends JPanel {
         int caret = input.getCaretPosition();
         String text = input.getText();
         int end = Math.max(mentionStart, Math.min(caret, text.length()));
-        String replacement = AiTargetMention.format(target, workspace.availableAiTargets()) + " ";
+        String replacement = AiTargetMention.format(target, workspace.aiTargetCandidates()) + " ";
         updatingMention = true;
         try {
             input.replaceRange(replacement, mentionStart, end);
@@ -672,7 +704,8 @@ public class AiChatPanel extends JPanel {
         } finally {
             updatingMention = false;
         }
-        pinnedSessionId = target.sessionId();
+        pinnedTargetKey = target.key();
+        rememberTarget(target);
         hideMentionPopup();
         updateInputState();
         input.requestFocusInWindow();
@@ -691,7 +724,7 @@ public class AiChatPanel extends JPanel {
 
     /** Parses explicit @连接名 mentions anywhere in the message. */
     private AiTarget resolveSubmittedTarget(String text) {
-        return AiTargetMention.resolve(text, workspace.availableAiTargets(), currentTarget());
+        return AiTargetMention.resolve(text, workspace.aiTargetCandidates(), currentTarget());
     }
 
     // ---- Sending & AI calls ----------------------------------------------------------------
@@ -700,10 +733,13 @@ public class AiChatPanel extends JPanel {
         return requestInFlight || (awaitingApproval && !executingTool);
     }
 
-    static String composerStatusHint(boolean targetDisconnected, boolean hasSession,
+    static String composerStatusHint(boolean targetDisconnected, boolean targetSavedOnly, boolean hasSession,
                                      boolean requestInFlight, boolean awaitingApproval, boolean executingTool) {
         if (targetDisconnected) {
             return "原目标已断开，请点击上方目标按钮切换";
+        }
+        if (targetSavedOnly) {
+            return "目标尚未打开；发送消息或批准命令时才会连接";
         }
         if (!hasSession) {
             return "连接服务器后即可与 AI 助手对话";
@@ -774,17 +810,19 @@ public class AiChatPanel extends JPanel {
 
     private void updateInputState() {
         AiTarget target = currentTarget();
-        boolean hasSession = target != null;
-        boolean targetDisconnected = pinnedSessionId != null && target == null;
+        boolean targetSavedOnly = target != null && target.savedOnly();
+        boolean canComposeTarget = target != null;
+        boolean targetDisconnected = pinnedTargetKey != null && target == null;
         boolean locked = isLocked();
         updateTargetButton(target);
-        input.setEnabled(hasSession);
-        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, hasSession
-                ? "向 AI 提问，例如：检查磁盘使用情况…"
+        input.setEnabled(canComposeTarget);
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, canComposeTarget
+                ? (targetSavedOnly ? "发送后将按需连接 " + target.label() + "；也可先编辑消息…"
+                : "向 AI 提问，例如：检查磁盘使用情况…")
                 : (targetDisconnected ? "原目标连接已断开，请在上方切换连接"
-                : "请先连接一台服务器，再向 AI 助手提问"));
+                : "请先连接一台服务器，或在 @ 列表选择已保存连接"));
         boolean canCancelComposer = canCancelComposer();
-        sendButton.setEnabled(canCancelComposer || (hasSession && !locked));
+        sendButton.setEnabled(canCancelComposer || (canComposeTarget && !locked));
         if (canCancelComposer) {
             sendButton.setIcon(Icons.of("x", 13, Color.WHITE));
             sendButton.setToolTipText(requestInFlight ? "取消等待 AI 响应（不会执行命令）" : "取消全部等待批准的命令");
@@ -798,10 +836,10 @@ public class AiChatPanel extends JPanel {
                     + " background: #22d3ee; hoverBackground: #67e8f9; pressedBackground: #0ea5b7;"
                     + " disabledBackground: #15263a; margin: 0, 0, 0, 0;");
         }
-        String hint = composerStatusHint(targetDisconnected, hasSession,
+        String hint = composerStatusHint(targetDisconnected, targetSavedOnly, canComposeTarget,
                 requestInFlight, awaitingApproval, executingTool);
         hintLabel.setText(hint);
-        if (targetDisconnected || (!hasSession && targetDisconnected)) {
+        if (targetDisconnected || targetSavedOnly) {
             hintLabel.setForeground(Theme.AMBER);
         } else if (awaitingApproval || executingTool) {
             hintLabel.setForeground(Theme.AMBER);
@@ -834,12 +872,14 @@ public class AiChatPanel extends JPanel {
             return;
         }
         if (target == null) {
-            toasts.error("请先连接一台服务器，或使用 @ 选择已连接的目标。");
+            toasts.error("请先连接服务器，或使用 @ 选择已保存连接。");
             return;
         }
-        if (AiTargetMention.containsExplicit(trimmed, workspace.availableAiTargets())
-                || pinnedSessionId != null) {
-            pinnedSessionId = target.sessionId();
+        boolean explicitMention = AiTargetMention.containsExplicit(trimmed,
+                workspace.aiTargetCandidates());
+        if (explicitMention || pinnedTargetKey != null || target.savedOnly()) {
+            pinnedTargetKey = target.key();
+            rememberTarget(target);
         }
         input.setText("");
         hideMentionPopup();
@@ -847,20 +887,91 @@ public class AiChatPanel extends JPanel {
         addUserMessage(trimmed, target);
         history.add(ChatTurnDto.user(trimmed, target.fullLabel(),
                 target.sessionId(), target.connectionId()));
-        requestAi(target.sessionId());
+        beginAiRequest(target, generation);
     }
 
-    private void requestAi(String preferredSessionId) {
-        AiTarget target = preferredSessionId == null ? currentTarget() : workspace.aiTarget(preferredSessionId);
-        if (target == null) {
-            AiTarget old = preferredSessionId == null ? null : knownTargets.get(preferredSessionId);
-            String where = old == null ? "" : "（原目标：" + old.fullLabel() + "）";
-            addSystemNotice("目标 SSH 会话已断开或不存在" + where
-                    + "；命令未执行。请重新连接或切换目标后重试。", null);
+    private void beginAiRequest(AiTarget requestedTarget, long requestGeneration) {
+        if (requestedTarget == null) {
+            addSystemNotice("未选择目标连接；请先连接服务器，或使用 @ 选择已保存连接。", null);
             updateInputState();
             return;
         }
-        knownTargets.put(target.sessionId(), target);
+        if (requestedTarget.sessionId() != null && workspace.hasSession(requestedTarget.sessionId())) {
+            requestAi(requestedTarget.sessionId(), requestGeneration);
+            return;
+        }
+        if (requestedTarget.connectionId() == null) {
+            addSystemNotice("目标 SSH 会话已断开或不存在；命令未执行。请重新连接或切换目标后重试。", null);
+            updateInputState();
+            return;
+        }
+        AiTarget saved = workspace.savedAiTarget(requestedTarget.connectionId());
+        if (saved == null) {
+            addSystemNotice("保存的目标连接已被删除；请重新选择连接。", null);
+            updateInputState();
+            return;
+        }
+        rememberTarget(saved);
+        updateInputState();
+        workspace.openConnection(context.connections.get(saved.connectionId()), false,
+                (sessionId, error) -> SwingUtilities.invokeLater(() -> {
+                    if (requestGeneration != generation) {
+                        return;
+                    }
+                    if (error != null || sessionId == null) {
+                        String message = error == null ? "连接失败。" : friendlyError(error);
+                        addSystemNotice("无法按需连接到 " + saved.fullLabel() + "：" + message
+                                + "。消息未发送，也没有改发到其他连接；请补全密码、确认主机密钥或检查网络后重试。",
+                                () -> {
+                                    if (requestGeneration == generation && !isLocked()) {
+                                        beginAiRequest(saved, requestGeneration);
+                                    }
+                                });
+                        updateInputState();
+                        scrollToBottom();
+                        return;
+                    }
+                    AiTarget connected = workspace.aiTarget(sessionId);
+                    if (connected == null) {
+                        connected = new AiTarget(sessionId, saved.connectionId(), saved.name(),
+                                saved.description(), saved.group(), false);
+                    }
+                    rememberTarget(connected);
+                    if (pinnedTargetKey != null && saved.connectionId().equals(connected.connectionId())) {
+                        pinnedTargetKey = connected.key();
+                    }
+                    requestAi(sessionId, requestGeneration);
+                }));
+    }
+
+    private void requestAi(String preferredSessionId) {
+        requestAi(preferredSessionId, generation);
+    }
+
+    private void requestAi(String preferredSessionId, long requestGeneration) {
+        AiTarget target = preferredSessionId == null ? currentTarget() : workspace.aiTarget(preferredSessionId);
+        if (target == null && preferredSessionId != null) {
+            target = knownTargets.get("s:" + preferredSessionId);
+            if (target == null) {
+                target = knownTargets.values().stream()
+                        .filter(t -> preferredSessionId.equals(t.sessionId())).findFirst().orElse(null);
+            }
+            if (target != null && target.connectionId() != null) {
+                target = new AiTarget(null, target.connectionId(), target.name(), target.description(),
+                        target.group(), true);
+            }
+        }
+        if (target == null) {
+            addSystemNotice("目标 SSH 会话已断开或不存在；命令未执行。请重新连接或切换目标后重试。", null);
+            updateInputState();
+            return;
+        }
+        if (target.sessionId() == null || !workspace.hasSession(target.sessionId())) {
+            beginAiRequest(target, requestGeneration);
+            return;
+        }
+        rememberTarget(target);
+        final AiTarget effectiveTarget = target;
         String sessionId = target.sessionId();
         int usedToolRounds = AiService.countToolRounds(history, sessionId);
         if (usedToolRounds >= maxToolRounds) {
@@ -871,7 +982,6 @@ public class AiChatPanel extends JPanel {
             scrollToBottom();
             return;
         }
-        long gen = generation;
         ChatRequest request = new ChatRequest(sessionId, target.connectionId(), target.label(),
                 List.copyOf(history),
                 new ChatContext(workspace.excerptForSession(sessionId), workspace.recentCommands(sessionId)));
@@ -890,7 +1000,7 @@ public class AiChatPanel extends JPanel {
                 if (aiWorker == this) {
                     aiWorker = null;
                 }
-                if (gen != generation) {
+                if (requestGeneration != generation) {
                     return;
                 }
                 requestInFlight = false;
@@ -903,7 +1013,7 @@ public class AiChatPanel extends JPanel {
                 }
                 try {
                     ChatResponse response = get();
-                    handleResponse(response, target);
+                    handleResponse(response, effectiveTarget);
                 } catch (CancellationException ex) {
                     addSystemNotice("已取消等待 AI 响应；没有命令被批准或执行。", null);
                     updateInputState();
@@ -911,8 +1021,8 @@ public class AiChatPanel extends JPanel {
                 } catch (Exception ex) {
                     String message = friendlyError(ex);
                     addSystemNotice(message, () -> {
-                        if (gen == generation && !isLocked()) {
-                            requestAi(sessionId);
+                        if (requestGeneration == generation && !isLocked()) {
+                            requestAi(sessionId, requestGeneration);
                         }
                     });
                     updateInputState();
@@ -999,21 +1109,62 @@ public class AiChatPanel extends JPanel {
         }
         pending.approval = pending.extraConfirmation ? "APPROVED_EXTRA_CONFIRM" : "APPROVED_ONCE";
         long gen = generation;
-        String sessionId = pending.sessionId;
         int timeoutSeconds = pending.timeoutSeconds;
-        if (!workspace.hasSession(sessionId)) {
-            String msg = "发起该命令的 SSH 会话已断开，命令未执行。";
-            pending.done = true;
-            pending.resultContent = "执行失败：" + msg;
-            pending.rawOutput = msg;
-            pending.resultError = true;
-            pending.card.setResult(false, "执行失败", msg, true, "会话已断开", msg);
-            recordAudit(pending, pending.approval, "SESSION_DISCONNECTED", null,
-                    false, null, 0, false, msg);
-            checkBatchComplete();
+        if (!workspace.hasSession(pending.sessionId)) {
+            ensurePendingSessionThenExecute(pending, gen, timeoutSeconds);
             return;
-
         }
+        startApprovedExecution(pending, gen, pending.sessionId, timeoutSeconds);
+    }
+
+    private void ensurePendingSessionThenExecute(PendingTool pending, long gen, int timeoutSeconds) {
+        if (pending.connectionId == null) {
+            failPendingBeforeExecution(pending, "发起该命令的 SSH 会话已断开，且缺少保存的连接信息；命令未执行。",
+                    "SESSION_DISCONNECTED", "会话已断开");
+            return;
+        }
+        AiTarget saved = workspace.savedAiTarget(pending.connectionId);
+        if (saved == null) {
+            failPendingBeforeExecution(pending, "保存的目标连接已被删除，命令未执行；不会改发到其他连接。",
+                    "CONNECTION_DELETED", "连接已删除");
+            return;
+        }
+        pending.card.setExecuting();
+        updateInputState();
+        workspace.openConnection(context.connections.get(pending.connectionId), false,
+                (sessionId, error) -> SwingUtilities.invokeLater(() -> {
+                    if (gen != generation || pending.done) {
+                        if (sessionId != null && error == null) {
+                            workspace.revealSession(sessionId);
+                        }
+                        return;
+                    }
+                    if (error != null || sessionId == null || !workspace.hasSession(sessionId)) {
+                        String detail = error == null ? "连接未建立。" : friendlyError(error);
+                        failPendingBeforeExecution(pending,
+                                "无法按需连接到目标，命令未执行，也没有改发到其他连接：" + detail,
+                                "SESSION_CONNECT_FAILED", "连接失败");
+                        return;
+                    }
+                    pending.sessionId = sessionId;
+                    rememberTarget(workspace.aiTarget(sessionId));
+                    startApprovedExecution(pending, gen, sessionId, timeoutSeconds);
+                }));
+    }
+
+    private void failPendingBeforeExecution(PendingTool pending, String msg, String auditStatus, String cardBadge) {
+        pending.done = true;
+        pending.resultContent = "执行失败：" + msg;
+        pending.rawOutput = msg;
+        pending.resultError = true;
+        pending.card.setResult(false, "执行失败", msg, true, cardBadge, msg);
+        recordAudit(pending, pending.approval, auditStatus, null,
+                false, null, 0, false, msg);
+        updateInputState();
+        checkBatchComplete();
+    }
+
+    private void startApprovedExecution(PendingTool pending, long gen, String sessionId, int timeoutSeconds) {
         executingTool = true;
         pending.running = true;
         workspace.recordCommand(sessionId, pending.call.command());
@@ -1637,7 +1788,7 @@ public class AiChatPanel extends JPanel {
 
     private final class PendingTool {
         final ToolCallDto call;
-        final String sessionId;
+        String sessionId;
         final String connectionId;
         final String targetName;
         final Assessment risk;

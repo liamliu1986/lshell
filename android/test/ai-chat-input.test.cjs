@@ -23,6 +23,7 @@ test('composer becomes a cancel control while waiting for AI or approval', () =>
     assert.equal(aiComposerCanCancel(true, false, false), true);
     assert.equal(aiComposerCanCancel(false, true, false), true);
     assert.equal(aiComposerCanCancel(false, true, true), false);
-    assert.match(aiComposerHint(false, true, false, true, false), /取消等待/);
-    assert.match(aiComposerHint(false, true, false, false, true), /不能从输入框取消/);
+    assert.match(aiComposerHint(false, false, true, false, true, false), /取消等待/);
+    assert.match(aiComposerHint(false, false, true, false, false, true), /不能从输入框取消/);
+    assert.match(aiComposerHint(false, true, true, false, false, false), /发送消息或批准命令时才会连接/);
 });

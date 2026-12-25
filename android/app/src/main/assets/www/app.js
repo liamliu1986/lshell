@@ -113,11 +113,13 @@ const state = {
     providers: [],
     routing: { chat: { providerId: '', model: '' }, completion: { providerId: '', model: '' } },
     active: null,          // { sessionId, connection, term, fit, closed }
+    backgroundSessions: new Map(), // sessionId -> { sessionId, connectionId, name, description, opening }
     lastConnection: null,  // for reconnect
     connecting: null,
     termBuffers: new Map(),
     closedSessions: new Set(),
     recentCommands: [],
+    sessionRecentCommands: {},
     termFontSize: 13,
     termFontWheelAccum: 0,
     settingsTab: 'providers',
@@ -165,8 +167,9 @@ const ai = {
     executingTool: false,
     pendingEntry: null,
     pendingSession: null,
-    pinnedSessionId: null,
+    pinnedTargetKey: null,
     targetCache: {},
+    connectionOpens: {},
     mentionStart: -1,
     mentionMatches: [],
     mentionIndex: -1,
@@ -629,12 +632,66 @@ function handleTerminalWheel(e) {
     applyTerminalFontSize(state.termFontSize - steps);
 }
 
+function findOpenSessionForConnection(connectionId) {
+    if (state.active && !state.active.closed && state.active.connection.id === connectionId
+            && liveSessionId() === state.active.sessionId) {
+        return { sessionId: state.active.sessionId, connectionId };
+    }
+    for (const bg of state.backgroundSessions.values()) {
+        if (bg.connectionId === connectionId && bg.sessionId && !bg.closed) {
+            return { sessionId: bg.sessionId, connectionId };
+        }
+    }
+    return null;
+}
+
+function openAiSession(conn) {
+    if (!conn || !conn.id) return Promise.reject(new Error('连接信息不存在。'));
+    const inflight = ai.connectionOpens[conn.id];
+    if (inflight) return inflight;
+    const existing = findOpenSessionForConnection(conn.id);
+    if (existing) return Promise.resolve(existing);
+    const description = aiConnectionDescription(conn);
+    const promise = call('sessions.open', { connectionId: conn.id, cols: 100, rows: 32 })
+        .then(info => {
+            const sessionId = info && info.id;
+            if (!sessionId) throw new Error('SSH 会话未返回会话 ID。');
+            state.backgroundSessions.set(sessionId, {
+                sessionId,
+                connectionId: conn.id,
+                name: conn.name,
+                description,
+                group: conn.group || '',
+                closed: false
+            });
+            refreshConnections();
+            return { sessionId, connectionId: conn.id };
+        })
+        .finally(() => {
+            delete ai.connectionOpens[conn.id];
+        });
+    ai.connectionOpens[conn.id] = promise;
+    return promise;
+}
+
 async function connectTo(conn) {
     if (!conn) return;
-    ai.pinnedSessionId = null;
+    ai.pinnedTargetKey = null;
     state.recentCommands = [];
     hideAiMention();
     closePanels();
+    const existing = findOpenSessionForConnection(conn.id);
+    if (existing && state.active && state.active.sessionId === existing.sessionId) {
+        closePanels();
+        return;
+    }
+    if (existing) {
+        // Reuse an AI-owned background SSH session and promote it to the visible terminal.
+        state.backgroundSessions.delete(existing.sessionId);
+        attachTerminal({ id: existing.sessionId }, conn);
+        refreshConnections();
+        return;
+    }
     const previous = state.active;
     if (previous) {
         disposeTerminal();
@@ -647,13 +704,15 @@ async function connectTo(conn) {
     updateConnectionHeader();
     updateAiInputState();
     try {
-        const info = await call('sessions.open', { connectionId: conn.id, cols: 100, rows: 32 });
+        const opened = await openAiSession(conn);
         if (state.connecting !== conn) {
             // user initiated another connect meanwhile
-            try { await call('sessions.close', { sessionId: info.id }); } catch (e) { /* ignore */ }
+            try { await call('sessions.close', { sessionId: opened.sessionId }); } catch (e) { /* ignore */ }
+            state.backgroundSessions.delete(opened.sessionId);
             return;
         }
-        attachTerminal(info, conn);
+        state.backgroundSessions.delete(opened.sessionId);
+        attachTerminal({ id: opened.sessionId }, conn);
         refreshConnections();
     } catch (err) {
         if (state.connecting !== conn) return;
@@ -665,7 +724,26 @@ async function connectTo(conn) {
     }
 }
 
+async function closeAiBackgroundSession(sessionId) {
+    if (!sessionId || !state.backgroundSessions.has(sessionId)) return;
+    state.backgroundSessions.delete(sessionId);
+    try {
+        await call('sessions.close', { sessionId });
+    } catch (e) {
+        // The native session may already be closed; remove local state regardless.
+    }
+    delete ai.targetCache['s:' + sessionId];
+    refreshConnections();
+    updateAiInputState();
+    renderAiMention();
+}
+
 function handleSessionClosed(sessionId) {
+    if (state.backgroundSessions.has(sessionId)) {
+        const bg = state.backgroundSessions.get(sessionId);
+        if (bg) bg.closed = true;
+        state.backgroundSessions.delete(sessionId);
+    }
     if (!state.active || state.active.sessionId !== sessionId) return;
     const conn = state.active.connection;
     state.active = null;
@@ -698,6 +776,8 @@ window.__termEvent = function (type, sessionId, text) {
         }
     } else if (type === 'closed') {
         if (state.active && state.active.sessionId === sessionId) {
+            handleSessionClosed(sessionId);
+        } else if (state.backgroundSessions.has(sessionId)) {
             handleSessionClosed(sessionId);
         } else {
             state.closedSessions.add(sessionId);
@@ -2114,8 +2194,9 @@ function aiComposerCanCancel(requestInFlight, awaitingApproval, executingTool) {
     return !!requestInFlight || (!!awaitingApproval && !executingTool);
 }
 
-function aiComposerHint(targetDisconnected, hasSession, requestInFlight, awaitingApproval, executingTool) {
+function aiComposerHint(targetDisconnected, targetSavedOnly, hasSession, requestInFlight, awaitingApproval, executingTool) {
     if (targetDisconnected) return '原目标已断开，请点击目标按钮重选';
+    if (targetSavedOnly) return '目标尚未打开；发送消息或批准命令时才会连接';
     if (!hasSession) return '连接服务器后即可与 AI 助手对话';
     if (executingTool) return '正在执行命令；远程执行结束前不能从输入框取消';
     if (awaitingApproval) return '请批准、拒绝，或点击右侧 × 取消等待';
@@ -2129,21 +2210,108 @@ function updateAiBusyIndicator() {
     if (dot) dot.classList.toggle('hidden', !busy);
 }
 
-function aiTarget() {
-    const sid = liveSessionId();
-    if (!sid || !state.active) return null;
+function aiConnectionDescription(conn) {
+    if (!conn) return '';
+    return (conn.username || '') + '@' + (conn.host || '') + ':' + (conn.port || 22);
+}
+
+function aiTargetKey(target) {
+    if (!target) return null;
+    return target.connectionId ? 'c:' + target.connectionId : 's:' + target.sessionId;
+}
+
+function aiTargetFromConnection(conn, options = {}) {
+    if (!conn || !conn.id) return null;
     return {
-        sessionId: sid,
-        connectionId: state.active.connection.id,
-        name: state.active.connection.name,
-        description: state.active.connection.username + '@' + state.active.connection.host + ':' + state.active.connection.port
+        sessionId: options.sessionId || null,
+        connectionId: conn.id,
+        name: conn.name,
+        description: aiConnectionDescription(conn),
+        group: conn.group || '',
+        savedOnly: !options.sessionId
     };
 }
 
+function aiTargetFromActive() {
+    const sid = liveSessionId();
+    if (!sid || !state.active) return null;
+    return aiTargetFromConnection(state.active.connection, { sessionId: sid });
+}
+
+function aiTargetFromBackground(sessionId) {
+    const bg = state.backgroundSessions.get(sessionId);
+    if (!bg || bg.closed || bg.opening) return null;
+    return {
+        sessionId,
+        connectionId: bg.connectionId,
+        name: bg.name,
+        description: bg.description,
+        group: bg.group || '',
+        savedOnly: false
+    };
+}
+
+function aiTargetCandidates(connections, activeTarget, backgroundSessions) {
+    const list = Array.isArray(connections) ? connections : [];
+    const candidates = [];
+    const openConnectionIds = new Set();
+    const addLive = target => {
+        if (!target || !target.sessionId) return;
+        candidates.push(Object.assign({ savedOnly: false }, target));
+        if (target.connectionId) openConnectionIds.add(target.connectionId);
+    };
+    addLive(activeTarget);
+    (backgroundSessions instanceof Map ? [...backgroundSessions.values()] : [])
+        .forEach(bg => {
+            if (bg && !bg.closed && !bg.opening && bg.sessionId) {
+                addLive({
+                    sessionId: bg.sessionId, connectionId: bg.connectionId,
+                    name: bg.name, description: bg.description, group: bg.group || ''
+                });
+            }
+        });
+    list.forEach(conn => {
+        if (conn && conn.id && !openConnectionIds.has(conn.id)) {
+            candidates.push(aiTargetFromConnection(conn));
+        }
+    });
+    return candidates;
+}
+
+function rememberAiTarget(target) {
+    if (!target) return;
+    if (target.sessionId) ai.targetCache['s:' + target.sessionId] = target;
+    if (target.connectionId) ai.targetCache['c:' + target.connectionId] = target;
+}
+
+function resolveAiTargetByKey(key, candidates) {
+    if (!key) return null;
+    const all = candidates || aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
+    if (key.startsWith('s:')) {
+        const sid = key.substring(2);
+        return all.find(t => t.sessionId === sid) || ai.targetCache[key] || null;
+    }
+    if (key.startsWith('c:')) {
+        const cid = key.substring(2);
+        return all.find(t => t.connectionId === cid) || ai.targetCache[key] || null;
+    }
+    return all.find(t => t.sessionId === key) || ai.targetCache['s:' + key] || null;
+}
+
 function currentAiTarget() {
-    const target = aiTarget();
-    if (ai.pinnedSessionId && (!target || target.sessionId !== ai.pinnedSessionId)) return null;
-    return target;
+    if (!ai.pinnedTargetKey) return aiTargetFromActive();
+    return resolveAiTargetByKey(ai.pinnedTargetKey);
+}
+
+function formatAiMention(target, targets) {
+    const base = '@' + target.name;
+    const duplicateName = (targets || []).some(t => t && aiTargetKey(t) !== aiTargetKey(target) && t.name === target.name);
+    if (!duplicateName) return base;
+    const duplicateDescription = (targets || []).some(t => t && aiTargetKey(t) !== aiTargetKey(target)
+        && t.name === target.name && t.description === target.description);
+    let suffix = target.description || '';
+    if (duplicateDescription && target.connectionId) suffix += ' · ' + target.connectionId.substring(0, 8);
+    return base + '（' + suffix + '）';
 }
 
 function hideAiMention() {
@@ -2164,25 +2332,33 @@ function renderAiMention() {
         return;
     }
     box.innerHTML = ai.mentionMatches.map((t, i) =>
-        '<button type="button" class="ai-mention-item' + (i === ai.mentionIndex ? ' selected' : '') +
-        '" data-ai-mention="' + i + '"><span>@' + esc(t.name) + '</span><small>' + esc(t.description) + '</small></button>'
+        '<div class="ai-mention-row' + (i === ai.mentionIndex ? ' selected' : '') + '">' +
+        '<button type="button" class="ai-mention-item" data-ai-mention="' + i + '">' +
+        '<span>@' + esc(t.name) + '</span><small>' +
+        esc(t.description) + (t.savedOnly ? ' · 未打开' : '') + '</small></button>' +
+        (t.sessionId && t.sessionId !== liveSessionId()
+            ? '<button type="button" class="ai-mention-close" data-close-ai-session="' + esc(t.sessionId) +
+              '" title="关闭该按需会话" aria-label="关闭该按需会话">×</button>'
+            : '') +
+        '</div>'
     ).join('');
     box.classList.remove('hidden');
 }
 
 function showAiTargetPicker() {
-    const target = aiTarget();
-    if (!target) {
-        toast('请先连接一台服务器。', 'error');
-        return;
-    }
-    if (ai.pinnedSessionId) {
-        ai.pinnedSessionId = null;
+    const current = currentAiTarget();
+    if (ai.pinnedTargetKey && current) {
+        ai.pinnedTargetKey = null;
         updateAiInputState();
         return;
     }
+    const candidates = aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
+    if (!candidates.length) {
+        toast('请先保存或连接一台服务器。', 'error');
+        return;
+    }
     ai.mentionStart = -2; // opened by the target button; insert at the caret
-    ai.mentionMatches = [target];
+    ai.mentionMatches = candidates;
     ai.mentionIndex = 0;
     renderAiMention();
 }
@@ -2203,19 +2379,19 @@ function updateAiMention() {
         hideAiMention();
         return;
     }
-    const target = aiTarget();
-    if (!target) {
-        hideAiMention();
-        return;
-    }
+    const candidates = aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
     const q = query.trim().toLowerCase();
-    const hay = (target.name + ' ' + target.description + ' ' + target.connectionId).toLowerCase();
-    if (q && !hay.includes(q)) {
+    const matches = candidates.filter(t => {
+        if (!q) return true;
+        const hay = (t.name + ' ' + t.description + ' ' + (t.group || '') + ' ' + (t.connectionId || '')).toLowerCase();
+        return q.split(/\s+/).filter(Boolean).every(word => hay.includes(word));
+    });
+    if (!matches.length) {
         hideAiMention();
         return;
     }
     ai.mentionStart = at;
-    ai.mentionMatches = [target];
+    ai.mentionMatches = matches;
     ai.mentionIndex = 0;
     renderAiMention();
 }
@@ -2229,13 +2405,15 @@ function chooseAiMention(index) {
     let start = ai.mentionStart === -2 ? caret : ai.mentionStart;
     let end = caret;
     if (start < 0 || start > text.length) start = caret;
-    const replacement = '@' + target.name + ' ';
+    const candidates = aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
+    const replacement = formatAiMention(target, candidates) + ' ';
     ai.updatingMention = true;
     input.value = text.substring(0, start) + replacement + text.substring(end);
     const next = start + replacement.length;
     input.setSelectionRange(next, next);
     ai.updatingMention = false;
-    ai.pinnedSessionId = target.sessionId;
+    ai.pinnedTargetKey = aiTargetKey(target);
+    rememberAiTarget(target);
     hideAiMention();
     autoGrowAiInput();
     updateAiInputState();
@@ -2280,21 +2458,35 @@ function isAiMentionBoundary(c) {
     return !c || /[\s，。、；：！？,.;:!?（）()]/.test(c);
 }
 
-function matchesAiMentionAt(text, at, target) {
-    if (!target) return false;
-    const mention = '@' + target.name;
-    const after = at + mention.length;
-    return text.startsWith(mention, at) && isAiMentionBoundary(text.charAt(after));
+function matchAiMentionInCandidates(text, at, targets) {
+    let best = null;
+    let bestLength = -1;
+    let ambiguous = false;
+    (targets || []).forEach(target => {
+        if (!target || !target.name) return;
+        const mention = formatAiMention(target, targets);
+        if (!text.startsWith(mention, at)) return;
+        const after = at + mention.length;
+        if (after < text.length && !isAiMentionBoundary(text.charAt(after))) return;
+        if (mention.length > bestLength) {
+            best = target;
+            bestLength = mention.length;
+            ambiguous = false;
+        } else if (mention.length === bestLength && best && aiTargetKey(best) !== aiTargetKey(target)) {
+            ambiguous = true;
+        }
+    });
+    if (ambiguous) throw new Error('连接名存在歧义，请从 @ 列表选择带主机信息的完整目标。');
+    return best;
 }
 
-function containsExplicitAiMention(text) {
-    const target = aiTarget();
+function containsExplicitAiMentionInCandidates(text, targets) {
     let from = 0;
     while (from < text.length) {
         const at = text.indexOf('@', from);
         if (at < 0) return false;
         const beforeOk = at === 0 || isAiMentionBoundary(text.charAt(at - 1));
-        if (beforeOk && !isEscapedAiMention(text, at) && matchesAiMentionAt(text, at, target)) {
+        if (beforeOk && !isEscapedAiMention(text, at) && matchAiMentionInCandidates(text, at, targets)) {
             return true;
         }
         from = at + 1;
@@ -2302,9 +2494,12 @@ function containsExplicitAiMention(text) {
     return false;
 }
 
-function resolveSubmittedAiTarget(text) {
-    const current = currentAiTarget();
-    const available = aiTarget();
+function containsExplicitAiMention(text) {
+    const targets = aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
+    return containsExplicitAiMentionInCandidates(text, targets);
+}
+
+function resolveAiTargetFromText(text, targets, current) {
     let mentioned = null;
     let from = 0;
     while (from < text.length) {
@@ -2314,28 +2509,35 @@ function resolveSubmittedAiTarget(text) {
         if ((at > 0 && !isAiMentionBoundary(text.charAt(at - 1))) || isEscapedAiMention(text, at)) {
             continue;
         }
-        if (!matchesAiMentionAt(text, at, available)) {
+        const match = matchAiMentionInCandidates(text, at, targets);
+        if (!match) {
             let end = at + 1;
             while (end < text.length && !isAiMentionBoundary(text.charAt(end))) end++;
-            throw new Error('未找到已连接的目标连接 ' + text.substring(at, end) + '。请从 @ 列表选择。');
+            throw new Error('未找到已保存或已连接的目标连接 ' + text.substring(at, end) + '。请从 @ 列表选择。');
         }
-        if (mentioned && mentioned.sessionId !== available.sessionId) {
+        if (mentioned && aiTargetKey(mentioned) !== aiTargetKey(match)) {
             throw new Error('一条消息只能指定一个目标连接；如需操作多台服务器，请分条发送。');
         }
-        mentioned = available;
+        mentioned = match;
     }
-    return mentioned || current;
+    return mentioned || current || null;
+}
+
+function resolveSubmittedAiTarget(text) {
+    const targets = aiTargetCandidates(state.connections, aiTargetFromActive(), state.backgroundSessions);
+    return resolveAiTargetFromText(text, targets, currentAiTarget());
 }
 
 function updateAiTargetButton(target) {
     const btn = $('#ai-target-btn');
     if (!btn) return;
-    btn.classList.toggle('stale', !!ai.pinnedSessionId && !target);
-    if (ai.pinnedSessionId && !target) {
-        btn.textContent = '目标：原连接已断开（点击重选）';
+    const stale = !!ai.pinnedTargetKey && !target;
+    btn.classList.toggle('stale', stale);
+    if (stale) {
+        btn.textContent = '目标：原连接已断开或已删除（点击重选）';
     } else if (target) {
-        btn.textContent = '目标：' + target.name + ' · ' + target.description
-            + (ai.pinnedSessionId ? ' · 取消固定' : '');
+        const stateText = target.savedOnly ? ' · 未打开（发送时连接）' : (ai.pinnedTargetKey ? ' · 取消固定' : '');
+        btn.textContent = '目标：' + target.name + ' · ' + target.description + stateText;
     } else {
         btn.textContent = '目标：未选择连接';
     }
@@ -2343,17 +2545,20 @@ function updateAiTargetButton(target) {
 
 function updateAiInputState() {
     const target = currentAiTarget();
-    const hasSession = !!target;
-    const targetDisconnected = !!ai.pinnedSessionId && !target;
+    const canCompose = !!target;
+    const targetSavedOnly = !!target && !!target.savedOnly;
+    const targetDisconnected = !!ai.pinnedTargetKey && !target;
     const locked = aiLocked();
     const canCancel = aiComposerCanCancel(ai.requestInFlight, ai.awaitingApproval, ai.executingTool);
     const input = $('#ai-input');
     const send = $('#ai-send');
     updateAiTargetButton(target);
-    input.disabled = !hasSession;
-    input.placeholder = hasSession ? '向 AI 提问，例如：@' + target.name + ' 检查磁盘…'
-        : (targetDisconnected ? '原目标连接已断开，请点击上方目标按钮重选' : '请先连接一台服务器，再向 AI 助手提问');
-    send.disabled = !canCancel && (!hasSession || locked);
+    input.disabled = !canCompose;
+    input.placeholder = canCompose
+        ? (targetSavedOnly ? '发送后将按需连接 ' + target.name + '；也可先编辑消息…'
+            : '向 AI 提问，例如：@' + target.name + ' 检查磁盘…')
+        : (targetDisconnected ? '原目标连接已断开，请点击上方目标按钮重选' : '请先连接一台服务器，或在 @ 列表选择已保存连接');
+    send.disabled = !canCancel && (!canCompose || locked);
     send.dataset.mode = canCancel ? 'cancel' : 'send';
     send.setAttribute('aria-label', canCancel ? '取消当前等待' : '发送');
     send.title = canCancel
@@ -2364,9 +2569,9 @@ function updateAiInputState() {
         : '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="M13 6l6 6-6 6"/></svg>';
     const hint = $('#ai-hint');
     hint.className = 'ai-hint';
-    hint.textContent = aiComposerHint(targetDisconnected, hasSession,
+    hint.textContent = aiComposerHint(targetDisconnected, targetSavedOnly, canCompose,
         ai.requestInFlight, ai.awaitingApproval, ai.executingTool);
-    if (targetDisconnected || ai.awaitingApproval || ai.executingTool) {
+    if (targetDisconnected || targetSavedOnly || ai.awaitingApproval || ai.executingTool) {
         hint.classList.add('warn');
     } else if (ai.requestInFlight) {
         hint.classList.add('busy');
@@ -2531,7 +2736,8 @@ function renderAi() {
             html += '</div></div>';
         } else if (entry.type === 'notice') {
             html += '<div class="ai-notice"><span>' + esc(entry.text) + '</span>' +
-                (entry.retry ? '<button class="link-btn retry-btn" data-session="' + esc(entry.sessionId || '') + '">重试</button>' : '') + '</div>';
+                (entry.retry ? '<button class="link-btn retry-btn" data-session="' + esc(entry.sessionId || '') +
+                    '" data-connection="' + esc(entry.connectionId || '') + '">重试</button>' : '') + '</div>';
         }
     });
     if (ai.requestInFlight) {
@@ -2781,7 +2987,11 @@ function submitChat() {
         toast('请先连接一台服务器，或使用 @ 选择已连接的目标。', 'error');
         return;
     }
-    if (containsExplicitAiMention(text) || ai.pinnedSessionId) ai.pinnedSessionId = target.sessionId;
+    const explicitMention = containsExplicitAiMention(text);
+    if (explicitMention || ai.pinnedTargetKey || target.savedOnly) {
+        ai.pinnedTargetKey = aiTargetKey(target);
+        rememberAiTarget(target);
+    }
     input.value = '';
     hideAiMention();
     autoGrowAiInput();
@@ -2795,34 +3005,94 @@ function submitChat() {
         sessionId: target.sessionId, connectionId: target.connectionId
     });
     renderAi();
-    requestAi(target.sessionId);
+    beginAiRequest(target, ai.generation);
 }
 
-function requestAi(preferredSessionId) {
-    const live = aiTarget();
-    const selected = preferredSessionId ? live : currentAiTarget();
-    const target = selected && (!preferredSessionId || selected.sessionId === preferredSessionId)
-        ? selected : null;
-    if (target) ai.targetCache[target.sessionId] = target;
-    const sessionId = target ? target.sessionId : preferredSessionId;
-    if (!target) {
-        const old = sessionId ? ai.targetCache[sessionId] : null;
-        const where = old ? '（原目标：' + old.name + ' · ' + old.description + '）' : '';
+function beginAiRequest(requestedTarget, gen) {
+    if (!requestedTarget) {
+        ai.entries.push({ type: 'notice', text: '未选择目标连接；请先连接服务器，或使用 @ 选择已保存连接。' });
+        updateAiInputState();
+        renderAi();
+        return;
+    }
+    if (requestedTarget.sessionId && findOpenSessionForConnection(requestedTarget.connectionId)) {
+        requestAi(requestedTarget.sessionId, gen);
+        return;
+    }
+    const conn = state.connections.find(c => c.id === requestedTarget.connectionId);
+    if (!conn) {
+        ai.entries.push({ type: 'notice', text: '保存的目标连接已被删除；请重新选择连接。' });
+        updateAiInputState();
+        renderAi();
+        return;
+    }
+    updateAiInputState();
+    openAiSession(conn).then(opened => {
+        if (gen !== ai.generation) return;
+        const target = Object.assign({}, requestedTarget, {
+            sessionId: opened.sessionId, savedOnly: false
+        });
+        rememberAiTarget(target);
+        if (ai.pinnedTargetKey === 'c:' + conn.id) ai.pinnedTargetKey = 's:' + opened.sessionId;
+        requestAi(opened.sessionId, gen);
+    }).catch(err => {
+        if (gen !== ai.generation) return;
+        const message = (err && err.message) || '连接失败';
         ai.entries.push({
-            type: 'notice', text: '目标 SSH 会话已断开或不存在' + where
-                + '；命令未执行。请重新连接或切换目标后重试。'
+            type: 'notice',
+            text: '无法按需连接到 ' + requestedTarget.name + ' · ' + requestedTarget.description
+                + '：' + message + '。消息未发送，也没有改发到其他连接；请补全密码、确认主机密钥或检查网络后重试。',
+            retry: true,
+            connectionId: requestedTarget.connectionId,
+            target: requestedTarget
+        });
+        updateAiInputState();
+        renderAi();
+    });
+}
+
+function requestAi(preferredSessionId, requestGeneration) {
+    const gen = requestGeneration || ai.generation;
+    let target = preferredSessionId
+        ? (() => {
+            const active = aiTargetFromActive();
+            if (active && active.sessionId === preferredSessionId) return active;
+            const bg = aiTargetFromBackground(preferredSessionId);
+            if (bg) return bg;
+            const sessionInfo = findOpenSessionForConnection(
+                (ai.targetCache['s:' + preferredSessionId] || {}).connectionId
+            );
+            return sessionInfo && sessionInfo.sessionId === preferredSessionId
+                ? (ai.targetCache['s:' + preferredSessionId] || null)
+                : null;
+        })()
+        : currentAiTarget();
+    if (!target && preferredSessionId) {
+        target = ai.targetCache['s:' + preferredSessionId] || null;
+        if (target && target.connectionId) {
+            target = Object.assign({}, target, { sessionId: null, savedOnly: true });
+        }
+    }
+    if (!target) {
+        ai.entries.push({
+            type: 'notice', text: '目标 SSH 会话已断开或不存在；命令未执行。请重新连接或切换目标后重试。'
         });
         updateAiInputState();
         renderAi();
         return;
     }
+    if (!target.sessionId || !findOpenSessionForConnection(target.connectionId)) {
+        beginAiRequest(target, gen);
+        return;
+    }
+    rememberAiTarget(target);
+    const sessionId = target.sessionId;
     if (countAiToolRounds(ai.history, sessionId) >= AI_MAX_TOOL_ROUNDS) {
         ai.entries.push({ type: 'notice', text: aiToolRoundLimitMessage(AI_MAX_TOOL_ROUNDS) });
         updateAiInputState();
         renderAi();
         return;
     }
-    const gen = ai.generation;
     ai.requestInFlight = true;
     updateAiInputState();
     renderAi();
@@ -2831,7 +3101,11 @@ function requestAi(preferredSessionId) {
         connectionId: target.connectionId,
         connectionName: target.name,
         messages: ai.history,
-        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
+        context: {
+            terminalExcerpt: sessionId === liveSessionId() ? getTerminalExcerpt() : '',
+            recentCommands: (state.sessionRecentCommands && state.sessionRecentCommands[sessionId])
+                || (sessionId === liveSessionId() ? state.recentCommands.slice(-30) : [])
+        }
     }).then(resp => {
         if (gen !== ai.generation) return;
         ai.requestInFlight = false;
@@ -2880,7 +3154,8 @@ function requestAi(preferredSessionId) {
         if (gen !== ai.generation) return;
         ai.requestInFlight = false;
         ai.entries.push({
-            type: 'notice', text: err.message || 'AI 请求失败', retry: true, sessionId
+            type: 'notice', text: err.message || 'AI 请求失败', retry: true,
+            sessionId, connectionId: target.connectionId
         });
         updateAiInputState();
         renderAi();
@@ -2925,7 +3200,7 @@ async function executeTool(entry, ti, entryIndex) {
     if (ai.executingTool || ai.requestInFlight) return;
     const tool = entry.tools[ti];
     if (!tool || tool.status !== 'pending') return;
-    const sessionId = entry.sessionId || ai.pendingSession;
+    let sessionId = entry.sessionId || ai.pendingSession;
     const generation = ai.generation;
     const timeoutInput = document.querySelector('[data-timeout-input="1"][data-e="' +
         entryIndex + '"][data-t="' + ti + '"]');
@@ -2955,12 +3230,19 @@ async function executeTool(entry, ti, entryIndex) {
     }
     if (generation !== ai.generation) return;
     tool.approval = tool.extraConfirmation ? 'APPROVED_EXTRA_CONFIRM' : 'APPROVED_ONCE';
-    // Return to the bound target terminal; captured output remains in the AI card.
-    closePanels();
-    if (!liveSessionId() || liveSessionId() !== sessionId) {
+    // Background AI sessions stay background; only switch panels for the visible terminal target.
+    if (sessionId === liveSessionId()) closePanels();
+    let opened;
+    try {
+        opened = sessionId && findOpenSessionForConnection(entry.connectionId)
+            ? { sessionId }
+            : await openAiSession(state.connections.find(c => c.id === entry.connectionId));
+    } catch (err) {
+        opened = null;
         tool.status = 'done';
         tool.error = true;
-        tool.resultMessage = '发起该命令的 SSH 会话已断开，命令未执行。';
+        tool.resultMessage = '无法按需连接到目标，命令未执行，也没有改发到其他连接：'
+            + ((err && err.message) || '连接失败');
         ai.history.push({
             role: 'tool', toolCallId: tool.call.id, toolName: tool.call.name,
             content: '执行失败：' + tool.resultMessage, error: true, target: entry.target,
@@ -2968,13 +3250,18 @@ async function executeTool(entry, ti, entryIndex) {
         });
         recordToolAudit(entry, tool, {
             approval: tool.approval || 'APPROVED_ONCE',
-            status: 'SESSION_DISCONNECTED', exitCodeKnown: false, outputLength: tool.resultMessage.length,
-            errorMessage: tool.resultMessage
+            status: 'SESSION_CONNECT_FAILED', exitCodeKnown: false,
+            outputLength: tool.resultMessage.length, errorMessage: tool.resultMessage
         });
+        updateAiInputState();
         renderAi();
         checkBatchComplete(entry, sessionId);
         return;
     }
+    if (generation !== ai.generation || tool.status !== 'pending') return;
+    sessionId = opened.sessionId;
+    entry.sessionId = sessionId;
+    ai.pendingSession = sessionId;
     ai.executingTool = true;
     tool.status = 'executing';
     recordToolAudit(entry, tool, { approval: tool.approval, status: 'RUNNING' });
@@ -3009,7 +3296,14 @@ async function executeTool(entry, ti, entryIndex) {
             sessionId: entry.sessionId, connectionId: entry.connectionId
         });
         const trimmed = tool.call.command.trim();
-        if (state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
+        if (!state.sessionRecentCommands[sessionId]) state.sessionRecentCommands[sessionId] = [];
+        const sessionCommands = state.sessionRecentCommands[sessionId];
+        if (sessionCommands[sessionCommands.length - 1] !== trimmed) {
+            sessionCommands.push(trimmed);
+            if (sessionCommands.length > 50) sessionCommands.shift();
+        }
+        if (sessionId === liveSessionId()
+                && state.recentCommands[state.recentCommands.length - 1] !== trimmed) {
             state.recentCommands.push(trimmed);
             if (state.recentCommands.length > 50) state.recentCommands.shift();
         }
@@ -3113,7 +3407,7 @@ function checkBatchComplete(entry, sessionId, continueWithAi) {
     ai.pendingEntry = null;
     updateAiInputState();
     renderAi();
-    if (continueWithAi !== false) requestAi(sessionId);
+    if (continueWithAi !== false) requestAi(sessionId, ai.generation);
 }
 
 function newChat() {
@@ -3138,8 +3432,9 @@ function newChat() {
     ai.executingTool = false;
     ai.pendingEntry = null;
     ai.pendingSession = null;
-    ai.pinnedSessionId = null;
+    ai.pinnedTargetKey = null;
     ai.targetCache = {};
+    ai.connectionOpens = {};
     hideAiMention();
     updateAiInputState();
     renderAi();
@@ -3803,6 +4098,12 @@ function bindEvents() {
         }
     });
     $('#ai-mention').addEventListener('click', e => {
+        const closeBtn = e.target.closest('[data-close-ai-session]');
+        if (closeBtn) {
+            e.stopPropagation();
+            closeAiBackgroundSession(closeBtn.dataset.closeAiSession);
+            return;
+        }
         const item = e.target.closest('[data-ai-mention]');
         if (item) chooseAiMention(parseInt(item.dataset.aiMention, 10));
     });
@@ -3847,8 +4148,19 @@ function bindEvents() {
         const retry = e.target.closest('.retry-btn');
         if (retry) {
             const sessionId = retry.dataset.session || null;
+            const connectionId = retry.dataset.connection || null;
             ai.entries = ai.entries.filter(x => !(x.type === 'notice' && x.retry));
-            if (!aiLocked()) requestAi(sessionId);
+            if (!aiLocked()) {
+                if (connectionId) {
+                    const cached = ai.targetCache['c:' + connectionId];
+                    const conn = state.connections.find(c => c.id === connectionId);
+                    const target = cached || (conn ? aiTargetFromConnection(conn) : null);
+                    if (target) beginAiRequest(target, ai.generation);
+                    else if (sessionId) requestAi(sessionId, ai.generation);
+                } else if (sessionId) {
+                    requestAi(sessionId, ai.generation);
+                }
+            }
         }
     });
 
@@ -3914,6 +4226,12 @@ if (typeof module !== 'undefined' && module.exports) {
         aiMentionAcceptsKey,
         aiComposerCanCancel,
         aiComposerHint,
+        aiTargetKey,
+        aiTargetFromConnection,
+        aiTargetCandidates,
+        formatAiMention,
+        containsExplicitAiMentionInCandidates,
+        resolveAiTargetFromText,
         countAiToolRounds,
         aiToolRoundLimitMessage,
         normalizeCommandTimeoutSeconds,

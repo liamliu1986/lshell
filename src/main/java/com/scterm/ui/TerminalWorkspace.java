@@ -36,8 +36,10 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -56,6 +58,7 @@ public class TerminalWorkspace extends JPanel {
     private final JTabbedPane tabs = new JTabbedPane();
     private final List<TerminalTab> tabList = new ArrayList<>();
     private final Map<String, List<String>> recentCommandsBySession = new LinkedHashMap<>();
+    private final Map<String, List<BiConsumer<String, Exception>>> connectionCallbacks = new HashMap<>();
     private Runnable activeChangedListener = () -> {
     };
 
@@ -188,16 +191,52 @@ public class TerminalWorkspace extends JPanel {
     // ---- Opening / closing sessions --------------------------------------------------------
 
     public void openConnection(ConnectionDto connection) {
+        openConnection(connection, true, null);
+    }
+
+    /**
+     * Opens or reuses a terminal tab. AI on-demand connections can keep the
+     * user's current tab selected while the requested tab connects in the
+     * background. The callback receives the live session id on success.
+     */
+    public void openConnection(ConnectionDto connection, boolean reveal,
+                               BiConsumer<String, Exception> callback) {
         if (connection == null) {
+            if (callback != null) {
+                callback.accept(null, new IllegalArgumentException("连接信息不存在。"));
+            }
             return;
         }
         for (TerminalTab tab : tabList) {
-            if (tab.connectionId().equals(connection.id()) && !tab.closing && tab.state != TabState.DISCONNECTED
-                    && tab.state != TabState.FAILED) {
-                tabs.setSelectedComponent(tab);
-                tab.focusTerminal();
+            if (!tab.connectionId().equals(connection.id()) || tab.closing) {
+                continue;
+            }
+            if (tab.state == TabState.CONNECTED && tab.sessionId() != null) {
+                if (reveal) {
+                    tabs.setSelectedComponent(tab);
+                    tab.focusTerminal();
+                }
+                if (callback != null) {
+                    callback.accept(tab.sessionId(), null);
+                }
                 return;
             }
+            if (tab.state == TabState.CONNECTING) {
+                addConnectionCallback(connection.id(), callback);
+                if (reveal) {
+                    tabs.setSelectedComponent(tab);
+                    tab.focusTerminal();
+                }
+                return;
+            }
+            // Reuse the failed/disconnected tab instead of accumulating duplicates.
+            if (reveal) {
+                tabs.setSelectedComponent(tab);
+                tab.focusTerminal();
+            }
+            addConnectionCallback(connection.id(), callback);
+            reconnect(tab);
+            return;
         }
         TerminalTab tab = new TerminalTab(connection);
         tab.bindActions(() -> closeTab(tab), () -> reconnect(tab));
@@ -205,9 +244,33 @@ public class TerminalWorkspace extends JPanel {
         tabs.addTab("", tab);
         tabs.setTabComponentAt(tabs.indexOfComponent(tab), tab.header);
         cards.show(deck, CARD_TABS);
-        tabs.setSelectedComponent(tab);
+        if (reveal) {
+            tabs.setSelectedComponent(tab);
+        }
+        addConnectionCallback(connection.id(), callback);
         connect(tab);
         activeChangedListener.run();
+    }
+
+    private void addConnectionCallback(String connectionId, BiConsumer<String, Exception> callback) {
+        if (callback == null) {
+            return;
+        }
+        connectionCallbacks.computeIfAbsent(connectionId, ignored -> new ArrayList<>()).add(callback);
+    }
+
+    private void completeConnectionCallbacks(String connectionId, String sessionId, Exception error) {
+        List<BiConsumer<String, Exception>> callbacks = connectionCallbacks.remove(connectionId);
+        if (callbacks == null) {
+            return;
+        }
+        for (BiConsumer<String, Exception> callback : callbacks) {
+            try {
+                callback.accept(sessionId, error);
+            } catch (RuntimeException ignored) {
+                // UI callback failures must not break the terminal connection.
+            }
+        }
     }
 
     private void connect(TerminalTab tab) {
@@ -241,6 +304,7 @@ public class TerminalWorkspace extends JPanel {
                     attach(tab, session);
                 } catch (Exception ex) {
                     tab.setFailed(rootMessage(ex));
+                    completeConnectionCallbacks(tab.connectionId(), null, ex);
                     activeChangedListener.run();
                 }
             }
@@ -251,11 +315,14 @@ public class TerminalWorkspace extends JPanel {
     private void attach(TerminalTab tab, SshTerminalSession session) {
         TerminalPane pane = new TerminalPane(session, context, this);
         tab.attach(pane);
+        completeConnectionCallbacks(tab.connectionId(), session.id(), null);
         session.addCloseListener(() -> SwingUtilities.invokeLater(() -> {
             if (tab.closing || tab.pane != pane) {
                 return;
             }
             tab.setDisconnected();
+            completeConnectionCallbacks(tab.connectionId(), null,
+                    new java.io.IOException("SSH 会话已断开。"));
             activeChangedListener.run();
         }));
         activeChangedListener.run();
@@ -282,6 +349,8 @@ public class TerminalWorkspace extends JPanel {
         if (tabList.isEmpty()) {
             cards.show(deck, CARD_WELCOME);
         }
+        completeConnectionCallbacks(tab.connectionId(), null,
+                new java.io.IOException("终端标签已关闭，连接已取消。"));
         activeChangedListener.run();
     }
 
@@ -383,13 +452,52 @@ public class TerminalWorkspace extends JPanel {
     private static AiTarget toAiTarget(TerminalTab tab, String sessionId) {
         ConnectionDto c = tab.connection;
         return new AiTarget(sessionId, c.id(), c.name(),
-                c.username() + "@" + c.host() + ":" + c.port(), c.group());
+                c.username() + "@" + c.host() + ":" + c.port(), c.group(), false);
+    }
+
+    private static AiTarget savedAiTarget(ConnectionDto connection) {
+        return new AiTarget(null, connection.id(), connection.name(),
+                connection.username() + "@" + connection.host() + ":" + connection.port(),
+                connection.group(), true);
+    }
+
+    /** Connected targets first, then saved connections that are not open in a terminal tab. */
+    public List<AiTarget> aiTargetCandidates() {
+        List<AiTarget> targets = new ArrayList<>(availableAiTargets());
+        java.util.Set<String> openConnectionIds = new java.util.HashSet<>();
+        for (AiTarget target : targets) {
+            if (target.connectionId() != null) {
+                openConnectionIds.add(target.connectionId());
+            }
+        }
+        for (ConnectionDto connection : context.connections.list()) {
+            if (!openConnectionIds.contains(connection.id())) {
+                targets.add(savedAiTarget(connection));
+            }
+        }
+        return targets;
+    }
+
+    public AiTarget savedAiTarget(String connectionId) {
+        if (connectionId == null) {
+            return null;
+        }
+        for (ConnectionDto connection : context.connections.list()) {
+            if (connectionId.equals(connection.id())) {
+                return savedAiTarget(connection);
+            }
+        }
+        return null;
     }
 
     public record AiTarget(String sessionId, String connectionId, String name,
-                           String description, String group) {
+                           String description, String group, boolean savedOnly) {
         public AiTarget(String sessionId, String connectionId, String name, String description) {
-            this(sessionId, connectionId, name, description, null);
+            this(sessionId, connectionId, name, description, null, false);
+        }
+
+        public String key() {
+            return connectionId != null ? "c:" + connectionId : "s:" + sessionId;
         }
 
         public String label() {

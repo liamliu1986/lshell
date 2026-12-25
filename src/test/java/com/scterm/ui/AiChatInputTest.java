@@ -96,8 +96,9 @@ class AiChatInputTest {
         assertTrue(AiChatPanel.composerCanCancel(false, true, false));
         assertFalse(AiChatPanel.composerCanCancel(false, true, true));
 
-        assertTrue(AiChatPanel.composerStatusHint(false, true, false, true, false).contains("取消等待"));
-        assertTrue(AiChatPanel.composerStatusHint(false, true, false, false, true).contains("不能从输入框取消"));
+        assertTrue(AiChatPanel.composerStatusHint(false, false, true, false, true, false).contains("取消等待"));
+        assertTrue(AiChatPanel.composerStatusHint(false, false, true, false, false, true).contains("不能从输入框取消"));
+        assertTrue(AiChatPanel.composerStatusHint(false, true, true, false, false, false).contains("发送消息或批准命令时才会连接"));
     }
 
     @Test
