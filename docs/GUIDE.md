@@ -130,7 +130,7 @@ Smartchat Term 的连接迁移统一使用 **自己的导出格式**：新版格
   "format": "scterm-connections",
   "version": 1,
   "exportedAt": "2026-12-18T15:20:00Z",
-  "source": "Scterm 0.6.1",
+  "source": "Scterm 0.6.2",
   "folders": ["生产环境", "生产环境/电商"],
   "connections": [
     {

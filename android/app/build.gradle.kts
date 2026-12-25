@@ -5,10 +5,10 @@ plugins {
     id("com.android.application")
 }
 
-val sctermVersion = "0.6.1"
+val sctermVersion = "0.6.2"
 // Optional overrides used when producing a test build (e.g. an older versionName to verify the updater).
 val effectiveVersion = (project.findProperty("sctermVersionOverride") as String?) ?: sctermVersion
-val effectiveVersionCode = (project.findProperty("sctermVersionCodeOverride") as String?)?.toInt() ?: 27
+val effectiveVersionCode = (project.findProperty("sctermVersionCodeOverride") as String?)?.toInt() ?: 28
 val keystorePath = System.getenv("SCTERM_KEYSTORE")
 
 // Android counterpart of the desktop application. Shared core sources (models,

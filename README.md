@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/liamliu1986/scterm/releases/latest"><strong>下载最新版</strong></a>
   · <a href="docs/GUIDE.md">完整使用指南</a>
-  · <a href="docs/RELEASE-v0.6.1.md">v0.6.1 发布说明</a>
+  · <a href="docs/RELEASE-v0.6.2.md">v0.6.2 发布说明</a>
   · <a href="#开发与构建">开发构建</a>
 </p>
 
@@ -35,7 +35,7 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 | Android | 原生 WebView 外壳 + xterm.js + 共享核心服务 | `Scterm-Android-<版本>.apk` |
 | macOS / 其他 Linux | 可从源码构建可执行 JAR | `target/scterm.jar` |
 
-> 当前稳定版本：**v0.6.1**。v0.6.0 的 Release 中保留了 `Lshell-Setup-0.6.0.exe` 过渡别名；**后续版本不再生成或发布新的 `Lshell-*` 安装包**。历史 Release 中的旧资产继续保留可下载。
+> 当前稳定版本：**v0.6.2**。v0.6.0 的 Release 中保留了 `Lshell-Setup-0.6.0.exe` 过渡别名；**后续版本不再生成或发布新的 `Lshell-*` 安装包**。历史 Release 中的旧资产继续保留可下载。
 
 ---
 
@@ -47,12 +47,12 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 
 <https://github.com/liamliu1986/scterm/releases/latest>
 
-- **Windows**：下载 `Scterm-Setup-0.6.1.exe`，双击按中文向导安装。按当前用户安装，通常不需要管理员权限，也无需单独安装 Java。
-- **Android**：下载 `Scterm-Android-0.6.1.apk`，允许安装未知来源应用后安装，支持 Android 8.0（API 26）及以上。
-- **Ubuntu / Debian**：当前可从源码构建 `Scterm-Ubuntu-0.6.1-amd64.deb`，然后执行：
+- **Windows**：下载 `Scterm-Setup-0.6.2.exe`，双击按中文向导安装。按当前用户安装，通常不需要管理员权限，也无需单独安装 Java。
+- **Android**：下载 `Scterm-Android-0.6.2.apk`，允许安装未知来源应用后安装，支持 Android 8.0（API 26）及以上。
+- **Ubuntu / Debian**：当前可从源码构建 `Scterm-Ubuntu-0.6.2-amd64.deb`，然后执行：
 
   ```bash
-  sudo apt install ./Scterm-Ubuntu-0.6.1-amd64.deb
+  sudo apt install ./Scterm-Ubuntu-0.6.2-amd64.deb
   ```
 
   安装后可从应用菜单启动 **SCterm**，或在终端运行 `scterm`。包依赖 Ubuntu 24.04 提供的 OpenJDK 21 JRE；`apt` 会自动安装缺失依赖。
@@ -128,6 +128,7 @@ Android 8/9 继续通过系统保存对话框选择位置；导入统一使用�
 - 内置 JetBrainsMono Nerd Font Mono，无需单独安装字体；
 - 支持 `Ctrl + 滚轮` 缩放字体，终端行列会自动适配；
 - 终端内 AI 补全最多给出 10 个候选及简短中文说明；
+- 支持华为 VRP、H3C Comware 和 Cisco 风格交换机提示符，并按设备 CLI 方言生成候选；
 - 补全内容只会填入命令行，不会自动执行。
 
 ### 资源看板与 SFTP
@@ -139,7 +140,9 @@ Android 8/9 继续通过系统保存对话框选择位置；导入统一使用�
 - 根目录和挂载点磁盘使用率；
 - 远程目录浏览、新建路径跳转、刷新；
 - 文本与图片预览；
-- 多文件上传、下载、进度显示和同名覆盖确认。
+- 多文件上传、下载、进度显示和同名覆盖确认；
+- AI 代码块或本地脚本可先预览目标目录、大小、SHA-256、冲突策略和执行位，再上传到指定远程目录；
+- “只上传”和“上传后执行”分离授权，执行前仍需经过风险卡片和人工批准。
 
 资源采集使用只读命令，不会干扰交互式 Shell。
 
@@ -150,8 +153,9 @@ Android 8/9 继续通过系统保存对话框选择位置；导入统一使用�
 - 每个连接独立维护目标上下文，支持未打开连接的 `@` 选择与按需连接，避免跨服务器串会话；
 - 支持复制回复、命令、执行结果和导出 Markdown；
 - 支持全局 AI 补充规则和连接级规则；
-- 桌面端提供命令审计日志，可按连接、时间、风险、状态和关键词筛选；
-- 审计只记录输出长度和截断状态，不额外保存远程输出正文。
+- 桌面端提供命令与脚本上传审计日志，可按连接、时间、风险、状态、事件类型和关键词筛选；
+- 上传审计与后续执行审计使用同一关联 ID，便于追踪“哪个脚本被谁上传、是否另行批准执行”；
+- 审计只记录输出长度、截断状态和必要元数据，不额外保存远程输出正文。
 
 ### 自动更新
 
@@ -196,7 +200,7 @@ com.lshell.android
 
 1. 在旧版中导出连接；
 2. 保存 `lshell-connections` 或新版导出文件；
-3. 安装 `Scterm-Android-0.6.1.apk`；
+3. 安装 `Scterm-Android-0.6.2.apk`；
 4. 在新版中导入连接；
 5. 确认可用后再决定是否保留或卸载旧版。
 
@@ -297,7 +301,7 @@ target/scterm.jar
 脚本会构建 JAR、通过 `jpackage` 生成内置 Java 运行时的应用镜像，再调用 Inno Setup 输出到 `dist/`：
 
 ```text
-dist\Scterm-Setup-0.6.1.exe
+dist\Scterm-Setup-0.6.2.exe
 ```
 
 后续版本默认只生成 `Scterm-Setup-<版本>.exe`。如需为旧版更新器临时本地构建同内容别名，可执行：
@@ -325,13 +329,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\linux\build-deb.
 产物：
 
 ```text
-dist/Scterm-Ubuntu-0.6.1-amd64.deb
+dist/Scterm-Ubuntu-0.6.2-amd64.deb
 ```
 
 安装与卸载：
 
 ```bash
-sudo apt install ./dist/Scterm-Ubuntu-0.6.1-amd64.deb
+sudo apt install ./dist/Scterm-Ubuntu-0.6.2-amd64.deb
 sudo apt remove scterm
 ```
 
@@ -353,7 +357,7 @@ sudo apt remove scterm
 输出：
 
 ```text
-dist\Scterm-Android-0.6.1.apk
+dist\Scterm-Android-0.6.2.apk
 ```
 
 构建脚本会通过 `ANDROID_HOME` 或 `android/local.properties` 查找 Android SDK。正式发布必须持续使用同一签名密钥；可用 `SCTERM_KEYSTORE`、`SCTERM_KEYSTORE_PASSWORD`、`SCTERM_KEY_ALIAS` 和 `SCTERM_KEY_PASSWORD` 覆盖签名配置。使用 `-Debug` 可构建调试 APK。
@@ -378,6 +382,7 @@ Android 端还包含 `android/test/*.test.cjs` 回归测试，覆盖聊天历史
 ## 文档
 
 - [完整使用指南](docs/GUIDE.md)：模型配置、界面说明、SFTP、看板、FAQ 和故障排查；
+- [v0.6.2 发布说明](docs/RELEASE-v0.6.2.md)：脚本定向上传、上传/执行审计关联、Android 上传后审批与交换机 CLI 补全；
 - [v0.6.1 发布说明](docs/RELEASE-v0.6.1.md)：知了品牌图标、AI 按需连接、审批超时与工具循环保护；
 - [v0.6.0 发布说明](docs/RELEASE-v0.6.0.md)：品牌迁移、兼容策略、校验值和升级说明；
 - [AI 多连接运维工作台开发计划](docs/AI-MULTI-HOST-PLAN.md)：后续设计与开发规划；
