@@ -231,8 +231,8 @@
 
 - [x] 支持取消正在等待模型、等待审批的单个任务，以及一键取消整批尚未批准的命令。（v0.5.0：已覆盖“等待模型响应”和“等待人工审批”；正在远程 `exec` 中任务暂不支持安全中断）
 - [ ] 为命令执行设置默认超时，并允许审批时调整。
-- [ ] 限制输出大小、历史上下文长度和单次任务最大工具调用轮数。
-- [ ] 防止模型循环调用命令或持续消耗 Token；达到上限后暂停并询问用户。
+- [x] 限制输出大小、历史上下文长度和单次任务最大工具调用轮数。（输出字节/字符上限与历史 300,000 字符上限已存在；v0.6.0 后续开发切片新增单会话默认 50 轮、可配置 10–100 的工具循环上限）
+- [x] 防止模型循环调用命令或持续消耗 Token；达到上限后暂停并询问用户。（桌面和 Android 在自动续聊前停止，共享后端以 `AI_TOOL_ROUND_LIMIT` 兜底；提示用户检查结果或开始新对话）
 - [x] 明确区分“取消本地等待”和“远程进程是否已经终止”。（v0.5.0：取消等待模型/审批不会启动命令；执行中明确提示远程命令可能仍在运行，当前不伪造远端终止）
 
 **验收标准**：长时间 `tail -f` 或死循环命令不会永久卡住面板；超时后有明确状态，AI 不会把终止误判为命令成功。
@@ -251,6 +251,14 @@
 - Windows 安装器沿用原 AppId，支持从 0.4.x/0.5.x 原地升级；全新安装使用 `Programs\Scterm`，同 AppId 升级会沿用注册表记录的旧 `Programs\Lshell` 目录，并在复制前清理旧 `app/`、`runtime/`、旧 exe/快捷方式。发布同时提供同内容 `Lshell-Setup-0.6.0.exe` 别名，供旧版内置更新器发现。
 - Android `applicationId` / namespace 改为 `com.scterm.android`，签名证书沿用同一 keystore；由于 Android 沙箱不允许新包读取旧包私有数据，旧用户需先导出 `lshell-connections` 文件，再在新包导入。WebView 同时注册 `SctermNative` 与旧 `LshellNative` 桥名；Android 不发布旧包名更新别名，避免误把跨包安装当作覆盖升级。
 - 新导出格式为 `scterm-connections`，导入仍接受旧 `lshell-connections`；更新器资产正则同时识别 `Scterm-*` 与历史 `Lshell-*` 资产，双资产并存时优先选择 `Scterm-*`。
+
+**工具循环轮数保护切片（开发中，2026-12-25）**：
+
+- 新增单会话工具轮数计数：一次模型回复中的多条命令批次算一轮，只统计目标 `sessionId` 下包含非空命令的 assistant 历史。
+- 默认上限为 50 轮，可通过 `SCTERM_AI_MAX_TOOL_ROUNDS` / `scterm.aiMaxToolRounds`（兼容 `LSHELL_AI_MAX_TOOL_ROUNDS` / `lshell.aiMaxToolRounds`）调整；配置层和服务层均钳制到 10–100。
+- 桌面端与 Android 在一批命令完成后、自动续聊前提前停止并显示中文提示；共享 `AiService` 在模型调用前以 `AI_TOOL_ROUND_LIMIT` 兜底，防止绕过界面继续请求。
+- 达到上限时不中断已批准命令，不伪造远程取消；用户检查结果或开始新对话后可继续。
+- 桌面全量 196 项测试通过，其中新增工具轮计数、会话隔离、上限拒绝和配置钳制测试；Android 6 组 `*.test.cjs` 全部通过，`node --check app.js` 通过，`android/build-apk.ps1` release 构建成功。
 
 ---
 

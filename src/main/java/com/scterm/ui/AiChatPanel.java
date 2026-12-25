@@ -1,6 +1,7 @@
 package com.scterm.ui;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.scterm.ai.AiService;
 import com.scterm.ai.ChatTranscript;
 import com.scterm.audit.AuditRecord;
 import com.scterm.common.ApiException;
@@ -78,6 +79,7 @@ public class AiChatPanel extends JPanel {
     private final TerminalWorkspace workspace;
     private final ToastStack toasts;
     private final Runnable onOpenSettings;
+    private final int maxToolRounds;
 
     private final ScrollableColumn messages = new ScrollableColumn();
     private final JScrollPane scroll;
@@ -120,6 +122,7 @@ public class AiChatPanel extends JPanel {
         this.toasts = toasts;
         this.onOpenSettings = onOpenSettings == null ? () -> {
         } : onOpenSettings;
+        this.maxToolRounds = context.properties.getAiMaxToolRounds();
 
         setBackground(Theme.BG_PANEL);
         setOpaque(true);
@@ -856,6 +859,15 @@ public class AiChatPanel extends JPanel {
         }
         knownTargets.put(target.sessionId(), target);
         String sessionId = target.sessionId();
+        int usedToolRounds = AiService.countToolRounds(history, sessionId);
+        if (usedToolRounds >= maxToolRounds) {
+            addSystemNotice("本次对话已达到 " + maxToolRounds
+                    + " 轮命令执行上限（可配置范围 10–100）；为避免模型循环调用，已暂停自动续聊。"
+                    + "请检查已有结果，或开始新的对话后继续。", null);
+            updateInputState();
+            scrollToBottom();
+            return;
+        }
         long gen = generation;
         ChatRequest request = new ChatRequest(sessionId, target.connectionId(), target.label(),
                 List.copyOf(history),

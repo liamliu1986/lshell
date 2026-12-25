@@ -59,7 +59,8 @@ public final class AppContext {
         ConnectionService connections = new ConnectionService(store, cipher);
         SshClientService sshClient = new SshClientService(properties);
         TerminalSessionManager sessions = new TerminalSessionManager(connections, sshClient, properties);
-        AiService ai = new AiService(store, providers, clients, sessions);
+        AiService ai = new AiService(store, providers, clients, sessions,
+                properties.getAiMaxToolRounds());
         AuditService audit = new AuditService(properties.getDataDir(), mapper);
         return new AppContext(properties, mapper, store, cipher, connections, providers, ai, sessions, audit);
     }

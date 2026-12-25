@@ -15,6 +15,7 @@ public class AppProperties {
     private int execDefaultTimeoutSeconds = 60;
     private int execMaxOutputChars = 30_000;
     private int execMaxOutputBytes = 262_144;
+    private int aiMaxToolRounds = 50;
 
     public static AppProperties load() {
         AppProperties p = new AppProperties();
@@ -35,6 +36,12 @@ public class AppProperties {
                 "lshell.execDefaultTimeoutSeconds", "LSHELL_EXEC_TIMEOUT_SECONDS");
         if (execTimeout != null && execTimeout > 0) {
             p.setExecDefaultTimeoutSeconds(execTimeout);
+        }
+        Integer aiToolRounds = intSetting(
+                "scterm.aiMaxToolRounds", "SCTERM_AI_MAX_TOOL_ROUNDS",
+                "lshell.aiMaxToolRounds", "LSHELL_AI_MAX_TOOL_ROUNDS");
+        if (aiToolRounds != null) {
+            p.setAiMaxToolRounds(aiToolRounds);
         }
         return p;
     }
@@ -111,5 +118,13 @@ public class AppProperties {
 
     public void setExecMaxOutputBytes(int execMaxOutputBytes) {
         this.execMaxOutputBytes = execMaxOutputBytes;
+    }
+
+    public int getAiMaxToolRounds() {
+        return aiMaxToolRounds;
+    }
+
+    public void setAiMaxToolRounds(int aiMaxToolRounds) {
+        this.aiMaxToolRounds = Math.max(10, Math.min(100, aiMaxToolRounds));
     }
 }

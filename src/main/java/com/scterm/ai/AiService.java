@@ -38,13 +38,20 @@ public class AiService {
     private final ProviderService providers;
     private final AiClientRegistry clients;
     private final TerminalSessionManager sessions;
+    private final int maxToolRounds;
 
     public AiService(AppStore store, ProviderService providers, AiClientRegistry clients,
                      TerminalSessionManager sessions) {
+        this(store, providers, clients, sessions, 50);
+    }
+
+    public AiService(AppStore store, ProviderService providers, AiClientRegistry clients,
+                     TerminalSessionManager sessions, int maxToolRounds) {
         this.store = store;
         this.providers = providers;
         this.clients = clients;
         this.sessions = sessions;
+        this.maxToolRounds = Math.max(10, Math.min(100, maxToolRounds));
     }
 
     public ChatResponse chat(ChatRequest request) {
@@ -55,8 +62,16 @@ public class AiService {
             throw ApiException.badRequest("AI_CHAT_INVALID", "消息不能为空。");
         }
         SessionInfo info = sessions.sessionInfo(request.sessionId());
+        List<ChatTurnDto> scopedMessages = historyForSession(request.messages(), request.sessionId());
+        int usedToolRounds = countToolRounds(scopedMessages);
+        if (usedToolRounds >= maxToolRounds) {
+            throw ApiException.badRequest("AI_TOOL_ROUND_LIMIT",
+                    "本次对话已达到 " + maxToolRounds
+                            + " 轮命令执行上限（可配置范围 10–100）；为避免模型循环调用，已暂停自动续聊。"
+                            + "请检查已有结果，或开始新的对话后继续。");
+        }
         ResolvedRoute route = resolveChatRoute();
-        List<ChatTurn> turns = convertTurns(historyForSession(request.messages(), request.sessionId()));
+        List<ChatTurn> turns = convertTurns(scopedMessages);
         String connectionRules = connectionRules(info.connectionId());
         String systemPrompt = AiPrompts.chatSystem(info, request.context(),
                 providers.globalPrompt(), connectionRules);
@@ -168,7 +183,7 @@ public class AiService {
      * The UI keeps one shared timeline, but model context is scoped to the requested session.
      * Messages from older clients have no session metadata and are retained for compatibility.
      */
-    static List<ChatTurnDto> historyForSession(List<ChatTurnDto> messages, String sessionId) {
+    public static List<ChatTurnDto> historyForSession(List<ChatTurnDto> messages, String sessionId) {
         if (messages == null || messages.isEmpty()) {
             return List.of();
         }
@@ -180,6 +195,40 @@ public class AiService {
         return messages.stream()
                 .filter(m -> m != null && sessionId.equals(m.sessionId()))
                 .toList();
+    }
+
+    /**
+     * Counts assistant turns that proposed at least one executable command in the
+     * already session-scoped history. Each assistant response that triggers the
+     * approve/execute/continue loop is one tool round, regardless of batch size.
+     */
+    public static int countToolRounds(List<ChatTurnDto> messages) {
+        return countToolRounds(messages, null);
+    }
+
+    public static int countToolRounds(List<ChatTurnDto> messages, String sessionId) {
+        if (messages == null || messages.isEmpty()) {
+            return 0;
+        }
+        int rounds = 0;
+        for (ChatTurnDto message : messages) {
+            if (message == null || !"assistant".equalsIgnoreCase(message.role())) {
+                continue;
+            }
+            if (sessionId != null && !sessionId.isBlank()
+                    && message.sessionId() != null && !sessionId.equals(message.sessionId())) {
+                continue;
+            }
+            if (message.toolCalls() == null) {
+                continue;
+            }
+            boolean hasCommand = message.toolCalls().stream()
+                    .anyMatch(call -> call != null && call.command() != null && !call.command().isBlank());
+            if (hasCommand) {
+                rounds++;
+            }
+        }
+        return rounds;
     }
 
     static List<ChatTurn> convertTurns(List<ChatTurnDto> messages) {

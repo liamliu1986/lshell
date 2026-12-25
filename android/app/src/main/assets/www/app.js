@@ -77,6 +77,23 @@ function fmtTime(ms) {
 /* ============================================================================================
  * State
  * ========================================================================================== */
+const AI_MAX_TOOL_ROUNDS = 50;
+
+function countAiToolRounds(messages, sessionId) {
+    if (!Array.isArray(messages)) return 0;
+    return messages.reduce((count, message) => {
+        if (!message || message.role !== 'assistant') return count;
+        if (sessionId && message.sessionId && message.sessionId !== sessionId) return count;
+        const calls = Array.isArray(message.toolCalls) ? message.toolCalls : [];
+        return count + (calls.some(call => call && String(call.command || '').trim()) ? 1 : 0);
+    }, 0);
+}
+
+function aiToolRoundLimitMessage(limit) {
+    return '本次对话已达到 ' + limit + ' 轮命令执行上限（可配置范围 10–100）；为避免模型循环调用，已暂停自动续聊。'
+        + '请检查已有结果，或开始新的对话后继续。';
+}
+
 const state = {
     connections: [],
     folders: [],
@@ -2780,6 +2797,12 @@ function requestAi(preferredSessionId) {
         renderAi();
         return;
     }
+    if (countAiToolRounds(ai.history, sessionId) >= AI_MAX_TOOL_ROUNDS) {
+        ai.entries.push({ type: 'notice', text: aiToolRoundLimitMessage(AI_MAX_TOOL_ROUNDS) });
+        updateAiInputState();
+        renderAi();
+        return;
+    }
     const gen = ai.generation;
     ai.requestInFlight = true;
     updateAiInputState();
@@ -3850,6 +3873,9 @@ if (typeof module !== 'undefined' && module.exports) {
         aiMentionAcceptsKey,
         aiComposerCanCancel,
         aiComposerHint,
+        countAiToolRounds,
+        aiToolRoundLimitMessage,
+        AI_MAX_TOOL_ROUNDS,
         isFolderExpanded,
         toggleFolderExpansion,
         revealFolderPath

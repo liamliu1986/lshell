@@ -23,4 +23,28 @@ class AppPropertiesCompatibilityTest {
             System.clearProperty("lshell.connectTimeoutMs");
         }
     }
+
+    @Test
+    void readsAiToolRoundLimitAndClampsToSafeRange() {
+        System.setProperty("scterm.aiMaxToolRounds", "0");
+        try {
+            assertEquals(10, AppProperties.load().getAiMaxToolRounds());
+        } finally {
+            System.clearProperty("scterm.aiMaxToolRounds");
+        }
+
+        System.setProperty("scterm.aiMaxToolRounds", "999");
+        try {
+            assertEquals(100, AppProperties.load().getAiMaxToolRounds());
+        } finally {
+            System.clearProperty("scterm.aiMaxToolRounds");
+        }
+
+        System.setProperty("lshell.aiMaxToolRounds", "12");
+        try {
+            assertEquals(12, AppProperties.load().getAiMaxToolRounds());
+        } finally {
+            System.clearProperty("lshell.aiMaxToolRounds");
+        }
+    }
 }

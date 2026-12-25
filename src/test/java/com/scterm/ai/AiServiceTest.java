@@ -258,6 +258,70 @@ class AiServiceTest {
     }
 
     @Test
+    void countsOnlyAssistantTurnsWithExecutableCommandsForTheSession() {
+        var user = com.scterm.dto.AiDtos.ChatTurnDto.user(
+                "检查磁盘", "target", "s-a", "c-a");
+        var commandCall = new com.scterm.dto.AiDtos.ToolCallDto(
+                "call-1", "run_command", "df -h", "查看磁盘", "s-a", "c-a", "target");
+        var assistantWithCommand = com.scterm.dto.AiDtos.ChatTurnDto.assistant(
+                "", List.of(commandCall), "target", "s-a", "c-a");
+        var assistantWithoutCommand = com.scterm.dto.AiDtos.ChatTurnDto.assistant(
+                "请稍候", List.of(), "target", "s-a", "c-a");
+        var otherSession = com.scterm.dto.AiDtos.ChatTurnDto.assistant(
+                "", List.of(commandCall), "target-b", "s-b", "c-b");
+
+        assertEquals(0, AiService.countToolRounds(null));
+        assertEquals(0, AiService.countToolRounds(List.of(user, assistantWithoutCommand)));
+        assertEquals(1, AiService.countToolRounds(List.of(user, assistantWithCommand)));
+        assertEquals(1, AiService.countToolRounds(
+                List.of(assistantWithCommand, otherSession), "s-a"));
+        assertEquals(2, AiService.countToolRounds(
+                List.of(assistantWithCommand, otherSession, assistantWithCommand), "s-a"));
+        assertEquals(1, AiService.countToolRounds(
+                List.of(assistantWithCommand, otherSession), "s-b"));
+    }
+
+    @Test
+    void chatStopsBeforeModelCallWhenToolRoundLimitReached(@TempDir Path dir) {
+        AppProperties props = new AppProperties();
+        props.setDataDir(dir);
+        ObjectMapper mapper = AppStore.createMapper();
+        AppStore store = new AppStore(props, mapper);
+        SecretCipher cipher = new SecretCipher(props);
+        AiClientRegistry clients = new AiClientRegistry(List.of(
+                new OpenAiCompatibleClient(mapper), new AnthropicClient(mapper)));
+        ProviderService providers = new ProviderService(store, cipher, clients);
+        TerminalSessionManager sessions = new TerminalSessionManager(null, null, props) {
+            @Override
+            public SessionInfo sessionInfo(String sessionId) {
+                return new SessionInfo(sessionId, "c-a", "ceph-01", "127.0.0.1", 22, "root", "connected");
+            }
+        };
+        AiService ai = new AiService(store, providers, clients, sessions, 10);
+        ProviderDto provider = providers.create(new ProviderRequest(
+                "mock", AiProtocol.OPENAI, "http://127.0.0.1:1/v1", null, List.of("m1"), "m1"));
+        providers.updateRouting(new RoutingRequest(
+                new RouteDto(provider.id(), "m1"), new RouteDto("", "")));
+
+        var messages = new java.util.ArrayList<com.scterm.dto.AiDtos.ChatTurnDto>();
+        messages.add(com.scterm.dto.AiDtos.ChatTurnDto.user("开始检查", "target", "s-a", "c-a"));
+        for (int i = 0; i < 10; i++) {
+            var call = new com.scterm.dto.AiDtos.ToolCallDto(
+                    "call-" + i, "run_command", "df -h", "", "s-a", "c-a", "target");
+            messages.add(com.scterm.dto.AiDtos.ChatTurnDto.assistant("", List.of(call),
+                    "target", "s-a", "c-a"));
+            messages.add(com.scterm.dto.AiDtos.ChatTurnDto.tool("call-" + i, "run_command",
+                    "exit code: 0\n/", false, "target", "s-a", "c-a"));
+        }
+        var request = new com.scterm.dto.AiDtos.ChatRequest(
+                "s-a", "c-a", "ceph-01", messages, null);
+
+        ApiException error = assertThrows(ApiException.class, () -> ai.chat(request));
+        assertEquals("AI_TOOL_ROUND_LIMIT", error.getCode());
+        assertTrue(error.getMessage().contains("10 轮"));
+    }
+
+    @Test
     void chatRequestsAreValidatedBeforeCallingTheModel(@TempDir Path dir) {
         Wiring w = wiring(dir);
         assertEquals("AI_CHAT_INVALID", assertThrows(ApiException.class, () -> w.ai().chat(null)).getCode());
