@@ -30,7 +30,7 @@ v0.6.1 是 v0.6.0 之后的补丁版本，重点完善 AI 多主机运维体验�
 
 - 采用工作室提供的“知了 × 终端 `>_`”品牌图标，源文件和可复现导出脚本纳入 `design/zhiliao-icon/`；整体配色调整为产品现用的深色海军蓝、青蓝与靛蓝渐变。
 - Windows 安装包、Linux 菜单图标、Android 启动器（含 Android 8+ Adaptive Icon）、桌面窗口、侧边栏和欢迎页统一使用新品牌图形。
-- 侧边栏品牌短名调整为 `SCterm`，避免品牌名与右侧操作按钮重叠；窗口标题和欢迎页名称同步统一。
+- 侧边栏品牌短名调整为 `SCterm`，避免品牌名与右侧操作按钮重叠；Android 启动器名称、窗口标题和欢迎页名称同步统一。
 - README 更新 Windows 桌面工作台截图，截图使用虚构演示数据，不包含真实主机、账号、密码或命令输出。
 - 后续版本只发布 `Scterm-Setup-0.6.1.exe`、`Scterm-Android-0.6.1.apk` 和 `Scterm-Ubuntu-0.6.1-amd64.deb`，不再生成或发布新的 `Lshell-*` 资产；v0.6.0 及更早 Release 的历史资产保持不变。
 - 新增 Ubuntu / Debian `.deb` 本地构建脚本，包名为 `scterm`，安装命令为：
@@ -66,8 +66,8 @@ sudo apt install ./Scterm-Ubuntu-0.6.1-amd64.deb
 ```text
 Scterm-Setup-0.6.1.exe          SHA-256: c28440d9b6b1dadc6f8bc50b4239c656116cf34f7bb0d4f9c00c9111af06e62f
                                 大小: 29,078,147 字节
-Scterm-Android-0.6.1.apk        SHA-256: c97e27a1a67d2ef83eca9397f3be442143c08a6ee5318a60fccc177084e91e41
-                                大小: 4,239,546 字节
+Scterm-Android-0.6.1.apk        SHA-256: 51955dfb172c40b9cdb52d5e4ec90bc5e454ea3437e1ea3dd649db0b54941830
+                                大小: 4,239,538 字节
 Scterm-Ubuntu-0.6.1-amd64.deb   SHA-256: 6c0288874c8022d80a3c44190a98a68c93a212fae073e992b33b163e7f70e22d
                                 大小: 9,646,216 字节
 ```
