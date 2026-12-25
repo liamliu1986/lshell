@@ -249,21 +249,22 @@ function utf8ByteLength(text) {
 }
 
 function resolveScriptUploadTarget(entry, currentTarget, openSession) {
-    if (!entry) return Promise.reject(new Error('未找到代码块所属的 AI 消息。'));
-    if (entry.sessionId) {
-        const sessionId = entry.sessionId;
-        const connectionId = entry.connectionId || (currentTarget && currentTarget.connectionId) || null;
+    const source = entry || currentTarget;
+    if (!source) return Promise.reject(new Error('请先连接服务器，或使用 @ 选择目标连接后再上传脚本。'));
+    if (source.sessionId) {
+        const sessionId = source.sessionId;
+        const connectionId = source.connectionId || (currentTarget && currentTarget.connectionId) || null;
         return Promise.resolve({
             sessionId,
             connectionId,
-            name: (currentTarget && currentTarget.name) || entry.target || '目标连接',
-            description: (currentTarget && currentTarget.description) || entry.target || '',
+            name: source.name || (currentTarget && currentTarget.name) || source.target || '目标连接',
+            description: source.description || (currentTarget && currentTarget.description) || source.target || '',
             sessionBound: true
         });
     }
-    if (entry.connectionId) {
-        const conn = state.connections.find(c => c && c.id === entry.connectionId);
-        if (!conn) return Promise.reject(new Error('这条消息的目标连接已被删除；代码未上传，也不会改发到其他连接。'));
+    if (source.connectionId) {
+        const conn = state.connections.find(c => c && c.id === source.connectionId);
+        if (!conn) return Promise.reject(new Error('目标连接已被删除；脚本未上传，也不会改发到其他连接。'));
         const existing = findOpenSessionForConnection(conn.id);
         if (existing) {
             return Promise.resolve({
@@ -3132,33 +3133,118 @@ async function uploadCodeBlock(entryIndex, codeIndex) {
         toast('未找到要上传的代码块', 'error');
         return;
     }
-    const code = blocks[codeIndex];
+    await openScriptUploadPreview({
+        code: blocks[codeIndex],
+        initialName: defaultScriptFileName(''),
+        target: await resolveScriptUploadTarget(entry, currentAiTarget(), openAiSession)
+    });
+}
+
+async function openLocalScriptForUpload() {
+    const current = currentAiTarget();
     let target;
     try {
-        target = await resolveScriptUploadTarget(entry, currentAiTarget(), openAiSession);
+        target = await resolveScriptUploadTarget(current, current, openAiSession);
     } catch (err) {
         toast(err.message || '无法确定上传目标', 'error');
         return;
     }
     if (!target || !target.sessionId) {
-        toast('目标 SSH 会话未建立；代码未上传，也不会改发其他连接。', 'error');
+        toast('请先连接服务器，或使用 @ 选择已保存连接。', 'error');
         return;
     }
+    try {
+        const picked = await pickLocalScript();
+        if (!picked || picked.cancelled) return;
+        if (!picked.text) {
+            toast('所选文件无法作为文本脚本读取；请改用文件面板上传二进制文件。', 'error');
+            return;
+        }
+        await openScriptUploadPreview({
+            code: picked.text,
+            initialName: sanitizeRemoteFileName(picked.name || 'script.sh'),
+            target
+        });
+    } catch (err) {
+        toast(err.message || '读取本地脚本失败', 'error');
+    }
+}
+
+function pickLocalScript() {
+    return new Promise((resolve, reject) => {
+        const bridge = nativeBridge();
+        if (!bridge || typeof bridge.pickScript !== 'function') {
+            reject(new Error('当前版本不支持系统文件选择器读取脚本。'));
+            return;
+        }
+        scriptPickerResolver = { resolve, reject };
+        try {
+            bridge.pickScript();
+        } catch (err) {
+            scriptPickerResolver = null;
+            reject(err);
+        }
+    });
+}
+
+let scriptPickerResolver = null;
+
+window.__scriptPickEvent = function (json) {
+    const resolver = scriptPickerResolver;
+    scriptPickerResolver = null;
+    if (!resolver) return;
+    let ev;
+    try {
+        ev = typeof json === 'string' ? JSON.parse(json) : json;
+    } catch (err) {
+        resolver.reject(new Error('系统文件选择器返回内容无法解析。'));
+        return;
+    }
+    if (!ev || ev.status === 'cancel') {
+        resolver.resolve({ cancelled: true });
+        return;
+    }
+    if (ev.status === 'error') {
+        resolver.reject(new Error(ev.message || '选择本地脚本失败。'));
+        return;
+    }
+    if (ev.status === 'picked') {
+        resolver.resolve({
+            name: ev.name,
+            sizeBytes: Number(ev.sizeBytes) || 0,
+            sha256: ev.sha256 || '',
+            text: typeof ev.text === 'string' ? ev.text : '',
+            truncated: !!ev.truncated
+        });
+        return;
+    }
+    resolver.reject(new Error('未知的文件选择器状态。'));
+};
+
+async function openScriptUploadPreview(options) {
+    const target = options.target;
+    if (!target || !target.sessionId) {
+        toast('目标 SSH 会话未建立；脚本未上传，也不会改发其他连接。', 'error');
+        return;
+    }
+    const code = options.code || '';
     const reportedCwd = terminalCwdForSession(target.sessionId);
     const initialDir = resolveInitialRemoteDir(reportedCwd) || '';
-    const initialName = defaultScriptFileName('');
-    let sha256 = '';
-    try {
-        const bridge = nativeBridge();
-        if (bridge && typeof bridge.hashScriptText === 'function') {
-            sha256 = bridge.hashScriptText(code);
+    const initialName = sanitizeRemoteFileName(options.initialName || defaultScriptFileName(''));
+    let sha256 = options.sha256 || '';
+    if (!sha256) {
+        try {
+            const bridge = nativeBridge();
+            if (bridge && typeof bridge.hashScriptText === 'function') {
+                sha256 = bridge.hashScriptText(code);
+            }
+        } catch (err) {
+            sha256 = '';
         }
-    } catch (err) {
-        sha256 = '';
     }
     showScriptUploadModal({
         target, code, initialDir, initialName, sha256,
-        byteLength: utf8ByteLength(code)
+        byteLength: options.byteLength || utf8ByteLength(code)
     });
 }
 
@@ -4463,6 +4549,7 @@ function bindEvents() {
     $('#ai-go-settings').addEventListener('click', () => { state.settingsTab = 'providers'; openPanel('settings-panel'); });
     $('#ai-send').addEventListener('click', handleAiComposerAction);
     $('#ai-target-btn').addEventListener('click', showAiTargetPicker);
+    $('#ai-upload-local-script').addEventListener('click', openLocalScriptForUpload);
     $('#ai-input').addEventListener('input', () => { autoGrowAiInput(); updateAiMention(); });
     $('#ai-input').addEventListener('keydown', e => {
         if (handleAiMentionKey(e)) return;
@@ -4640,7 +4727,10 @@ if (typeof module !== 'undefined' && module.exports) {
         normalizeRemoteDirectory,
         joinRemotePath,
         utf8ByteLength,
-        resolveScriptUploadTarget
+        resolveScriptUploadTarget,
+        openScriptUploadPreview,
+        openLocalScriptForUpload,
+        pickLocalScript
     };
 }
 

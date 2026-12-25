@@ -42,7 +42,7 @@ test('代码块渲染包含上传按钮和代码索引', () => {
     assert.match(html, /上传脚本/);
 });
 
-test('上传目标优先使用消息绑定会话，避免改发到当前活动连接', async () => {
+test('上传目标优先使用消息绑定会话，本地入口使用当前 AI 目标', async () => {
     let opened = false;
     const bound = await app.resolveScriptUploadTarget(
         { sessionId: 's1', connectionId: 'c1' },
@@ -52,7 +52,27 @@ test('上传目标优先使用消息绑定会话，避免改发到当前活动�
     assert.equal(bound.sessionId, 's1');
     assert.equal(opened, false);
 
-    await assert.rejects(
-        app.resolveScriptUploadTarget({}, null, async () => {})
+    const local = await app.resolveScriptUploadTarget(
+        null,
+        { sessionId: 's2', connectionId: 'c2', name: 'Web' },
+        async () => { throw new Error('不应打开新会话'); }
     );
+    assert.equal(local.sessionId, 's2');
+    assert.equal(local.name, 'Web');
+
+    await assert.rejects(
+        app.resolveScriptUploadTarget(null, null, async () => {})
+    );
+});
+
+test('AI 面板包含本地脚本入口，选择结果进入同一上传预览', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/www/index.html'), 'utf8');
+    assert.match(html, /id="ai-upload-local-script"/);
+
+    const source = fs.readFileSync(appPath, 'utf8');
+    assert.match(source, /function openLocalScriptForUpload/);
+    assert.match(source, /bridge\.pickScript\(\)/);
+    assert.match(source, /window\.__scriptPickEvent/);
+    assert.match(source, /openScriptUploadPreview\(/);
+    assert.match(source, /sftp\.uploadText/);
 });

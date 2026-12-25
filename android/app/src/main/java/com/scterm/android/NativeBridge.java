@@ -123,6 +123,7 @@ public class NativeBridge {
     public static final int REQUEST_CREATE_EXPORT = 1003;
     public static final int REQUEST_OPEN_IMPORT = 1004;
     public static final int REQUEST_CREATE_CHAT_EXPORT = 1005;
+    public static final int REQUEST_PICK_SCRIPT = 1006;
 
     private final TerminalSessionManager.SessionListener sessionListener = new TerminalSessionManager.SessionListener() {
         @Override
@@ -211,6 +212,23 @@ public class NativeBridge {
     @JavascriptInterface
     public String hashScriptText(String content) {
         return RemoteScriptUploads.sha256Text(content == null ? "" : content);
+    }
+
+    /** Opens SAF for one UTF-8 script and returns its text to the upload preview, not SFTP yet. */
+    @JavascriptInterface
+    public void pickScript() {
+        activity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                activity.startActivityForResult(intent, REQUEST_PICK_SCRIPT);
+            } catch (Exception ex) {
+                emitScriptPickEvent(scriptPickEvent("error", "message", "无法打开系统文件选择器：" + safeMessage(ex)));
+            }
+        });
     }
 
     @JavascriptInterface
@@ -1442,7 +1460,14 @@ public class NativeBridge {
         Log.i("SctermSftp", "onActivityResult req=" + requestCode + " result=" + resultCode
                 + " flags=" + (data == null ? "null" : Integer.toHexString(data.getFlags()))
                 + " data=" + (data == null ? "null" : data.getData()));
-        if (requestCode == REQUEST_PICK_UPLOAD) {
+        if (requestCode == REQUEST_PICK_SCRIPT) {
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                emitScriptPickEvent(scriptPickEvent("cancel", "message", ""));
+                return;
+            }
+            final Uri uri = data.getData();
+            executor.execute(() -> readPickedScript(uri));
+        } else if (requestCode == REQUEST_PICK_UPLOAD) {
             final String sessionId = pendingUploadSessionId;
             final String remoteDir = pendingUploadRemoteDir;
             pendingUploadSessionId = null;
@@ -1707,6 +1732,74 @@ public class NativeBridge {
             audit.record(record);
         } catch (RuntimeException ignored) {
             // 审计失败不改变上传结果。
+        }
+    }
+
+    private void readPickedScript(Uri uri) {
+        try {
+            String name = sanitizeFileName(displayNameOf(uri, "script.sh"));
+            long size = -1L;
+            try (Cursor cursor = activity.getContentResolver().query(uri,
+                    new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                    size = cursor.getLong(0);
+                }
+            } catch (Exception ignored) {
+                // Some SAF providers omit size; the streamed byte count remains authoritative.
+            }
+            byte[] bytes;
+            try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    throw new IOException("无法读取所选文件");
+                }
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int read;
+                long total = 0;
+                boolean truncated = false;
+                while ((read = in.read(buffer)) != -1) {
+                    total += read;
+                    if (total > 2L * 1024 * 1024) {
+                        truncated = true;
+                        break;
+                    }
+                    out.write(buffer, 0, read);
+                }
+                if (truncated) {
+                    emitScriptPickEvent(scriptPickEvent("error", "message",
+                            "脚本文件超过 2 MB；为避免读入预览，本次未上传。请使用文件面板上传二进制文件。"));
+                    return;
+                }
+                bytes = out.toByteArray();
+            }
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            ObjectNode node = scriptPickEvent("picked", "name", name);
+            node.put("sizeBytes", bytes.length);
+            node.put("declaredSizeBytes", size);
+            node.put("sha256", RemoteScriptUploads.sha256Text(text));
+            node.put("text", text);
+            node.put("truncated", false);
+            emitScriptPickEvent(node);
+        } catch (Exception ex) {
+            emitScriptPickEvent(scriptPickEvent("error", "message", "读取本地脚本失败：" + safeMessage(ex)));
+        }
+    }
+
+    private ObjectNode scriptPickEvent(String status, String key, String value) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("status", status);
+        if (key != null) {
+            node.put(key, value == null ? "" : value);
+        }
+        return node;
+    }
+
+    private void emitScriptPickEvent(ObjectNode node) {
+        try {
+            runJs("window.__scriptPickEvent && window.__scriptPickEvent("
+                    + mapper.writeValueAsString(node) + ")");
+        } catch (Exception ignored) {
+            // WebView may be closing; picker result is best-effort.
         }
     }
 
