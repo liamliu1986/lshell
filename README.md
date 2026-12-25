@@ -11,7 +11,7 @@
   · <a href="#开发与构建">开发构建</a>
 </p>
 
-![AI 多主机会话：命令目标、执行结果、拒绝状态与复制操作](docs/images/ai-multi-host.png)
+![AI 多主机会话：保存连接目标、命令审批卡片、风险提示、单次超时与按需连接](docs/images/ai-multi-host.png)
 
 ---
 
