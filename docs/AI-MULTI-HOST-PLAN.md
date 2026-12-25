@@ -320,8 +320,8 @@
 - [x] 目标文件已存在时提供取消、覆盖、重命名和备份选项。
 - [x] 上传成功后可选择是否添加执行权限；该变更高亮展示。
 - [x] “只上传不执行”和“上传后执行”分开确认，执行前再次展示完整命令。
-- [~] 上传结果记录路径、校验值、备份路径和执行结果。
-- [ ] Android 端使用系统文件选择器完成同等流程，并处理内容 Uri 到临时文件的转换。
+- [x] 上传结果记录路径、校验值、备份路径和执行结果。
+- [~] Android 端使用系统文件选择器完成同等流程，并处理内容 Uri 到临时文件的转换。
 
 **验收标准**：AI 生成的 `check.sh` 可发送到 A 的指定目录；覆盖已有脚本前有明确确认；上传和执行是两条独立审计记录，不会在上传后未经批准自动运行。
 
@@ -334,7 +334,17 @@
 - `FileManagerPanel` 增加共享 SFTP 通道上的内存脚本文本上传入口和远程目录选择器；`ScriptDirectoryChooser` 支持列目录、双击进入、上一级、手动转到和新建远程目录，上传对话框可“浏览…”选择目录。AI 头部新增“选择本地脚本并上传”入口，本地 UTF-8 文本（上限 2 MB）复用同一预览、SHA-256、冲突策略和上传审计流程。
 - Android Gradle 共享源码白名单已加入 `com/scterm/transfer/**`，`assembleDebug` 编译通过，但 Android 专用代码块按钮、`sftp.uploadText` 桥和 SAF 流程仍未实现。
 - 验证：桌面 `mvnw test` 全量 **218 tests** 通过；`gradlew assembleDebug` 通过；Android `node --test android/test/*.test.cjs` 共 **19 tests** 通过；`git diff --check` 通过。
-- 待补齐：AuditDialog 对 `FILE_UPLOAD` 类型的筛选/中文展示、上传审计与后续执行审计的关联 ID、Android 对等流程和真机验收；本地大文件仍建议走文件面板二进制上传，不读入 AI 预览。
+- 待补齐：Android 本地脚本 SAF 选择后的统一预览、Android 上传后执行入口和真机验收；本地大文件仍建议走文件面板二进制上传，不读入 AI 预览。
+
+**实现记录（2026-12-25，审计收口与 Android 第一刀）**：
+
+- 桌面 `AuditDialog` 标题扩展为“命令与上传审计日志”，新增事件类型筛选（全部/命令执行/脚本上传）、类型列、中文审批/状态标签、上传详情展示；`AuditService.query(...)` 增加 `eventType` 过滤重载，旧查询签名保持兼容。
+- 桌面上传审计生成 `upload_*` 关联 ID，并写入审计记录的 `toolCallId` 与 `detail.correlation`；若用户选择“上传并执行”，后续命令风险卡片和该命令的多条审批/执行审计复用同一 ID，便于从一次上传追踪到独立执行授权。
+- Android AI Markdown 代码块新增“上传脚本”按钮；JS 侧实现默认文件名、文件名清洗、远程绝对目录归一化、UTF-8 字节数、目标会话绑定和上传预览弹窗。弹窗支持目录/文件名、上传前同步计算并展示 SHA-256、`FAIL/OVERWRITE/RENAME/BACKUP` 策略、执行位勾选；覆盖和备份需二次确认。未知 OSC 7 cwd 时目录留空并警告，不使用 SFTP home 或猜测路径冒充终端目录。
+- Android `NativeBridge` 新增 `sftp.uploadText`，复用共享 `RemoteScriptUploadPlan/Uploads/UploadService`，通过 SFTP 属性设置执行位，不执行脚本；上传成功/失败写入 `FILE_UPLOAD` 审计（含 `correlationId`、路径、SHA-256、字节数、策略、备份路径、执行位），不记录脚本正文。Android 本刀只交付“只上传”，上传后执行仍走既有命令审批链路，不在移动端自动运行。
+- Android 既有文件面板的 SAF `sftp.pickUpload` 与 `uploadFromUris(...)` 保留；下一步需把本地 Uri 文件读取后的名称、大小、SHA-256、冲突策略和备份/重命名结果接入同一预览模型。
+- 验证：桌面 `mvnw test` 全量通过；Android `node --test android/test/*.test.cjs` 共 **22 tests** 通过；`node --check app.js` 通过；Android `gradlew --no-daemon assembleDebug` 通过。
+- 待人工验收：真实 SFTP 上的冲突、备份、重命名、`chmod` 属性、Android 代码块上传和 SAF 本地文件流程；网络设备未知 cwd 仍应保持未知并要求人工确认目录。
 
 ### 3.4 远程文件/日志作为 AI 上下文
 

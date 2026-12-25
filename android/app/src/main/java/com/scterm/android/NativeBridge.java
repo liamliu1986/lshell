@@ -59,6 +59,10 @@ import com.scterm.monitor.SystemMetricsCollector;
 import com.scterm.ssh.SshTerminalSession;
 import com.scterm.ssh.TerminalSessionManager;
 import com.scterm.store.AppStore;
+import com.scterm.transfer.RemoteScriptUploadPlan;
+import com.scterm.transfer.RemoteScriptUploadResult;
+import com.scterm.transfer.RemoteScriptUploadService;
+import com.scterm.transfer.RemoteScriptUploads;
 import com.scterm.update.UpdateSupport;
 import com.scterm.update.UpdateSupport.UpdateInfo;
 
@@ -203,6 +207,12 @@ public class NativeBridge {
         }
     }
 
+    /** Synchronous SHA-256 for the upload preview; content never leaves the device. */
+    @JavascriptInterface
+    public String hashScriptText(String content) {
+        return RemoteScriptUploads.sha256Text(content == null ? "" : content);
+    }
+
     @JavascriptInterface
     public void termInput(String sessionId, String data) {
         try {
@@ -309,6 +319,8 @@ public class NativeBridge {
                 return sftpList(payload);
             case "sftp.preview":
                 return sftpPreview(payload);
+            case "sftp.uploadText":
+                return sftpUploadText(payload);
             case "sftp.pickUpload":
                 sftpPickUpload(payload);
                 return null;
@@ -1633,6 +1645,69 @@ public class NativeBridge {
             return "upload.bin";
         }
         return cleaned;
+    }
+
+    private ObjectNode sftpUploadText(JsonNode payload) {
+        String sessionId = text(payload, "sessionId");
+        String connectionId = text(payload, "connectionId");
+        String connectionName = text(payload, "connectionName");
+        String directory = text(payload, "directory");
+        String fileName = text(payload, "fileName");
+        String content = text(payload, "content");
+        String policy = text(payload, "conflictPolicy");
+        boolean addExecutePermission = payload.path("addExecutePermission").asBoolean(false);
+        if (sessionId == null || sessionId.isBlank()) {
+            throw ApiException.badRequest("SESSION_REQUIRED", "缺少目标 SSH 会话。");
+        }
+        RemoteScriptUploadPlan plan = RemoteScriptUploads.plan(connectionId, connectionName, sessionId,
+                directory, fileName, content == null ? "" : content, policy, addExecutePermission);
+        String correlationId = "upload_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        ChannelSftp channel = null;
+        try {
+            channel = openSftp(sessionId);
+            RemoteScriptUploadResult result = RemoteScriptUploadService.uploadText(channel, plan, content);
+            recordScriptUploadAudit(correlationId, plan, result, "SUCCESS", null);
+            ObjectNode node = mapper.createObjectNode();
+            node.put("remotePath", result.remotePath());
+            node.put("sizeBytes", result.sizeBytes());
+            node.put("sha256", result.sha256());
+            node.put("conflictPolicy", result.conflictPolicy());
+            if (result.backupPath() != null) {
+                node.put("backupPath", result.backupPath());
+            }
+            node.put("executePermissionAdded", result.executePermissionAdded());
+            node.put("correlationId", correlationId);
+            return node;
+        } catch (Exception ex) {
+            recordScriptUploadAudit(correlationId, plan, null, "FAILED", safeMessage(ex));
+            throw ApiException.internal("SFTP_UPLOAD_FAILED", "脚本上传失败：" + safeMessage(ex), ex);
+        } finally {
+            closeSftp(channel);
+        }
+    }
+
+    private void recordScriptUploadAudit(String correlationId, RemoteScriptUploadPlan plan,
+                                         RemoteScriptUploadResult result, String status, String error) {
+        try {
+            String detail = "correlation=" + correlationId
+                    + (result == null ? "" : "; path=" + result.remotePath()
+                    + "; sha256=" + result.sha256()
+                    + "; bytes=" + result.sizeBytes()
+                    + "; policy=" + result.conflictPolicy()
+                    + (result.backupPath() == null ? "" : "; backup=" + result.backupPath())
+                    + "; chmod=" + result.executePermissionAdded());
+            AuditRecord record = new AuditRecord(
+                    "audit_" + java.util.UUID.randomUUID().toString().replace("-", ""),
+                    System.currentTimeMillis(), plan.connectionId(), plan.connectionName(),
+                    plan.sessionId(), correlationId, "上传脚本：" + plan.remotePath(),
+                    "FILE_TRANSFER", "脚本上传", List.of(), false, "UPLOAD_CONFIRMED", status,
+                    null, null, false, null,
+                    (int) Math.min(Integer.MAX_VALUE, plan.sizeBytes()), false, error,
+                    "FILE_UPLOAD", detail);
+            audit.record(record);
+        } catch (RuntimeException ignored) {
+            // 审计失败不改变上传结果。
+        }
     }
 
     private void uploadFromUris(String sessionId, String remoteDir, List<Uri> uris) {

@@ -200,7 +200,8 @@ a { color: var(--accent); }
 .md-body li { margin: 3px 0; }
 .md-body code { font-family: var(--mono); font-size: 12px; background: #142238; color: #9cc9ea; border-radius: 5px; padding: 1px 5px; }
 .md-code-block { position: relative; margin: 8px 0; }
-.md-code-block .ai-copy-btn { position: absolute; z-index: 1; top: 5px; right: 5px; }
+.md-code-actions { position: absolute; z-index: 1; top: 5px; right: 5px; display: flex; gap: 5px; }
+.md-code-actions .ai-copy-btn { position: static; }
 .md-body pre { background: #060c16; border: 1px solid #1a2b44; border-radius: 9px; padding: 34px 10px 9px; overflow-x: auto; margin: 8px 0; }
 .md-code-block pre { margin: 0; }
 .md-body pre code { background: transparent; padding: 0; color: #d7e3f4; font-size: 12px; white-space: pre; }
@@ -306,6 +307,7 @@ a { color: var(--accent); }
 .form-hint { font-size: 11px; color: var(--text-faint); margin-top: 4px; line-height: 1.5; }
 .form-error { width: 100%; color: #fca5a5; background: #241218; border: 1px solid #4a2230; border-radius: 8px; padding: 7px 9px; font-size: 12px; line-height: 1.5; margin-bottom: 10px; }
 .form-error:empty { display: none; }
+.script-hash { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
 .modal-status { flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); line-height: 1.4; word-break: break-word; }
 .modal-status.ok { color: var(--green); } .modal-status.err { color: var(--red); }
 

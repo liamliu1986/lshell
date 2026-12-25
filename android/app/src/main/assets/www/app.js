@@ -198,6 +198,88 @@ function uploadNeedsConfirmation(pathConfirmed, remotePath) {
     return !pathConfirmed || !resolveInitialRemoteDir(remotePath);
 }
 
+function defaultScriptFileName(language) {
+    const lang = String(language || '').trim().toLowerCase();
+    if (['sh', 'bash', 'zsh', 'shell', 'shellscript'].includes(lang)) return 'script.sh';
+    if (['python', 'py'].includes(lang)) return 'script.py';
+    if (['javascript', 'js', 'node'].includes(lang)) return 'script.js';
+    if (['perl', 'pl'].includes(lang)) return 'script.pl';
+    if (['ruby', 'rb'].includes(lang)) return 'script.rb';
+    if (['php'].includes(lang)) return 'script.php';
+    if (['yaml', 'yml'].includes(lang)) return 'script.yml';
+    if (['json'].includes(lang)) return 'script.json';
+    if (['text', 'txt'].includes(lang)) return 'script.txt';
+    return 'script.sh';
+}
+
+function sanitizeRemoteFileName(raw) {
+    let name = String(raw == null ? '' : raw).replace(/\\/g, '/');
+    const slash = name.lastIndexOf('/');
+    if (slash >= 0) name = name.substring(slash + 1);
+    name = name.replace(/\u0000/g, '').replace(/[\r\n\t]+/g, ' ').trim();
+    if (!name || name === '.' || name === '..') return 'script.sh';
+    return name.slice(0, 120);
+}
+
+function normalizeRemoteDirectory(raw) {
+    let path = String(raw == null ? '' : raw).trim().replace(/\\/g, '/');
+    if (!path) return '/';
+    if (!path.startsWith('/')) path = '/' + path;
+    const stack = [];
+    path.split('/').forEach(part => {
+        if (!part || part === '.') return;
+        if (part === '..') {
+            if (stack.length) stack.pop();
+            return;
+        }
+        stack.push(part);
+    });
+    return '/' + stack.join('/');
+}
+
+function joinRemotePath(directory, fileName) {
+    const dir = normalizeRemoteDirectory(directory);
+    const name = sanitizeRemoteFileName(fileName);
+    return dir === '/' ? '/' + name : dir + '/' + name;
+}
+
+function utf8ByteLength(text) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(text || '')).length;
+    return unescape(encodeURIComponent(String(text || ''))).length;
+}
+
+function resolveScriptUploadTarget(entry, currentTarget, openSession) {
+    if (!entry) return Promise.reject(new Error('未找到代码块所属的 AI 消息。'));
+    if (entry.sessionId) {
+        const sessionId = entry.sessionId;
+        const connectionId = entry.connectionId || (currentTarget && currentTarget.connectionId) || null;
+        return Promise.resolve({
+            sessionId,
+            connectionId,
+            name: (currentTarget && currentTarget.name) || entry.target || '目标连接',
+            description: (currentTarget && currentTarget.description) || entry.target || '',
+            sessionBound: true
+        });
+    }
+    if (entry.connectionId) {
+        const conn = state.connections.find(c => c && c.id === entry.connectionId);
+        if (!conn) return Promise.reject(new Error('这条消息的目标连接已被删除；代码未上传，也不会改发到其他连接。'));
+        const existing = findOpenSessionForConnection(conn.id);
+        if (existing) {
+            return Promise.resolve({
+                sessionId: existing.sessionId, connectionId: conn.id,
+                name: conn.name, description: aiConnectionDescription(conn), sessionBound: true
+            });
+        }
+        return Promise.resolve(openSession(conn)).then(opened => ({
+            sessionId: opened.sessionId, connectionId: conn.id,
+            name: conn.name, description: aiConnectionDescription(conn), sessionBound: true
+        }));
+    }
+    if (currentTarget && currentTarget.sessionId) return Promise.resolve(currentTarget);
+    return Promise.reject(new Error('请先连接服务器，或使用 @ 选择目标连接后再上传脚本。'));
+}
+
 function countAiToolRounds(messages, sessionId) {
     if (!Array.isArray(messages)) return 0;
     return messages.reduce((count, message) => {
@@ -2177,6 +2259,7 @@ function replaceFencedCodeBlocks(source, replace) {
         const fenceLength = openerEnd - start;
         const openingLineEnd = source.indexOf('\n', openerEnd);
         if (openingLineEnd < 0) break;
+        const language = source.slice(openerEnd, openingLineEnd).trim().toLowerCase();
         const contentStart = openingLineEnd + 1;
 
         let closeStart = -1;
@@ -2198,7 +2281,7 @@ function replaceFencedCodeBlocks(source, replace) {
 
         const code = source.slice(contentStart, closeStart).replace(/\n$/, '');
         result += source.slice(copiedUntil, start);
-        result += replace(code);
+        result += replace(code, language);
         copiedUntil = closeEnd;
         searchFrom = closeEnd;
     }
@@ -2238,9 +2321,14 @@ function renderMarkdown(md, entryIndex) {
         const ph = line.match(/^\u0000CODE(\d+)\u0000$/);
         if (ph) {
             const codeIndex = parseInt(ph[1], 10);
-            const copy = entryIndex == null ? '' : copyButtonHtml('code', entryIndex,
-                ' data-code="' + codeIndex + '"', '复制代码');
-            html += '<div class="md-code-block">' + copy + '<pre><code>' +
+            let actions = '';
+            if (entryIndex != null) {
+                actions = '<div class="md-code-actions">' +
+                    copyButtonHtml('code', entryIndex, ' data-code="' + codeIndex + '"', '复制代码') +
+                    '<button type="button" class="ai-copy-btn" data-chat-upload-code="' + codeIndex +
+                    '" data-e="' + entryIndex + '">上传脚本</button></div>';
+            }
+            html += '<div class="md-code-block">' + actions + '<pre><code>' +
                 esc(codeBlocks[codeIndex]) + '</code></pre></div>';
             i++;
             continue;
@@ -3034,6 +3122,142 @@ function copyChatPart(kind, entryIndex, toolIndex, codeIndex) {
         copyChatText(toolResultCopyText(entry, tool, ai.history,
             toolCallOccurrence(ai.entries, entryIndex, toolIndex)));
     }
+}
+
+async function uploadCodeBlock(entryIndex, codeIndex) {
+    const entry = ai.entries[entryIndex];
+    if (!entry || entry.type !== 'assistant') return;
+    const blocks = extractMarkdownCodeBlocks(entry.content);
+    if (!(codeIndex >= 0 && codeIndex < blocks.length)) {
+        toast('未找到要上传的代码块', 'error');
+        return;
+    }
+    const code = blocks[codeIndex];
+    let target;
+    try {
+        target = await resolveScriptUploadTarget(entry, currentAiTarget(), openAiSession);
+    } catch (err) {
+        toast(err.message || '无法确定上传目标', 'error');
+        return;
+    }
+    if (!target || !target.sessionId) {
+        toast('目标 SSH 会话未建立；代码未上传，也不会改发其他连接。', 'error');
+        return;
+    }
+    const reportedCwd = terminalCwdForSession(target.sessionId);
+    const initialDir = resolveInitialRemoteDir(reportedCwd) || '';
+    const initialName = defaultScriptFileName('');
+    let sha256 = '';
+    try {
+        const bridge = nativeBridge();
+        if (bridge && typeof bridge.hashScriptText === 'function') {
+            sha256 = bridge.hashScriptText(code);
+        }
+    } catch (err) {
+        sha256 = '';
+    }
+    showScriptUploadModal({
+        target, code, initialDir, initialName, sha256,
+        byteLength: utf8ByteLength(code)
+    });
+}
+
+function showScriptUploadModal(options) {
+    const target = options.target;
+    const sizeText = String(options.byteLength || utf8ByteLength(options.code));
+    openModal(
+        '<div class="modal-head"><div><div class="modal-title">上传脚本到指定连接</div>' +
+        '<div class="preview-meta">' + esc(target.name + ' · ' + (target.description || '')) + '</div></div>' +
+        '<button class="icon-btn" data-modal-close>✕</button></div>' +
+        '<div class="modal-body script-upload-form">' +
+        '<div class="form-group"><label class="form-label">远程绝对目录</label>' +
+        '<input class="form-input" id="su-dir" autocapitalize="off" autocorrect="off" spellcheck="false" value="' +
+        esc(options.initialDir || '') + '" placeholder="例如 /home/ops/scripts">' +
+        '<div class="form-hint" id="su-dir-hint">终端未上报 Shell 当前目录；请输入或确认绝对目录，留空不会默认使用家目录。</div></div>' +
+        '<div class="form-group"><label class="form-label">文件名</label>' +
+        '<input class="form-input" id="su-name" autocapitalize="off" autocorrect="off" spellcheck="false" value="' +
+        esc(options.initialName || 'script.sh') + '"></div>' +
+        '<div class="form-group"><label class="form-label">SHA-256（上传前计算）</label>' +
+        '<input class="form-input script-hash" id="su-sha" readonly value="' +
+        esc(options.sha256 || '原生哈希不可用，上传后以服务端结果为准') + '"></div>' +
+        '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">同名策略</label><select class="form-select" id="su-policy">' +
+        '<option value="FAIL">遇到同名文件即停止（默认）</option>' +
+        '<option value="OVERWRITE">覆盖同名文件</option>' +
+        '<option value="RENAME">自动重命名新文件</option>' +
+        '<option value="BACKUP">备份旧文件后覆盖</option>' +
+        '</select></div>' +
+        '<div class="form-group"><label class="form-label">UTF-8 字节数</label>' +
+        '<input class="form-input" value="' + esc(sizeText) + '" readonly></div></div>' +
+        '<label class="form-check"><input type="checkbox" id="su-exec"> 上传后通过 SFTP 属性添加执行权限（不执行脚本）</label>' +
+        '<div class="form-hint">上传与执行分离：本次只上传。脚本不会自动运行；如需执行，将另行显示完整命令并经过风险确认。</div>' +
+        '<div class="form-error" id="su-error"></div></div>' +
+        '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" id="su-submit">确认上传</button></div>',
+        root => {
+            const dirInput = root.querySelector('#su-dir');
+            const nameInput = root.querySelector('#su-name');
+            const policyInput = root.querySelector('#su-policy');
+            const execInput = root.querySelector('#su-exec');
+            const errorBox = root.querySelector('#su-error');
+            const submit = root.querySelector('#su-submit');
+            if (options.initialDir) {
+                root.querySelector('#su-dir-hint').textContent = '目录来自终端 OSC 7 上报；仍可修改。';
+            }
+            submit.addEventListener('click', async () => {
+                const directory = normalizeRemoteDirectory(dirInput.value);
+                const fileName = sanitizeRemoteFileName(nameInput.value);
+                if (!dirInput.value.trim() || !directory.startsWith('/')) {
+                    errorBox.textContent = '请输入远程绝对目录（以 / 开头）；未知 Shell 目录不会使用家目录代替。';
+                    dirInput.focus();
+                    return;
+                }
+                if (!fileName || fileName === '.' || fileName === '..') {
+                    errorBox.textContent = '请输入有效文件名。';
+                    nameInput.focus();
+                    return;
+                }
+                const policy = policyInput.value;
+                if (policy === 'OVERWRITE' || policy === 'BACKUP') {
+                    const ok = await confirmDialog(
+                        policy === 'BACKUP' ? '确认备份并覆盖同名脚本' : '确认覆盖同名脚本',
+                        '目标：' + target.name + '\n路径：' + joinRemotePath(directory, fileName) +
+                        '\n策略：' + (policy === 'BACKUP' ? '先备份旧文件，再写入新文件' : '直接覆盖旧文件') +
+                        '\n\n上传不会执行脚本。',
+                        policy === 'BACKUP' ? '备份并上传' : '覆盖并上传', true);
+                    if (!ok) return;
+                }
+                submit.disabled = true;
+                submit.textContent = '上传中…';
+                errorBox.textContent = '';
+                try {
+                    const result = await call('sftp.uploadText', {
+                        sessionId: target.sessionId,
+                        connectionId: target.connectionId,
+                        connectionName: target.name,
+                        directory,
+                        fileName,
+                        content: options.code,
+                        conflictPolicy: policy,
+                        addExecutePermission: !!execInput.checked
+                    });
+                    closeModal();
+                    const finalPath = (result && result.remotePath) || joinRemotePath(directory, fileName);
+                    toast('脚本已上传：' + finalPath, 'success');
+                    pushNotice('脚本已上传到 ' + finalPath + '。上传动作不会自动执行；可在终端检查后手动运行，或在 AI 中另行请求批准执行。');
+                } catch (err) {
+                    submit.disabled = false;
+                    submit.textContent = '确认上传';
+                    errorBox.textContent = '上传失败：' + (err.message || err);
+                }
+            });
+        }
+    );
+}
+
+function pushNotice(text) {
+    ai.entries.push({ type: 'notice', text });
+    renderAi();
 }
 
 function exportAiChat() {
@@ -4258,6 +4482,14 @@ function bindEvents() {
         if (item) chooseAiMention(parseInt(item.dataset.aiMention, 10));
     });
     $('#ai-messages').addEventListener('click', e => {
+        const uploadCodeBtn = e.target.closest('[data-chat-upload-code]');
+        if (uploadCodeBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            uploadCodeBlock(parseInt(uploadCodeBtn.dataset.e, 10),
+                parseInt(uploadCodeBtn.dataset.chatUploadCode, 10));
+            return;
+        }
         const copyBtn = e.target.closest('[data-chat-copy]');
         if (copyBtn) {
             e.preventDefault();
@@ -4402,7 +4634,13 @@ if (typeof module !== 'undefined' && module.exports) {
         createOsc7State,
         feedOsc7,
         resolveInitialRemoteDir,
-        uploadNeedsConfirmation
+        uploadNeedsConfirmation,
+        defaultScriptFileName,
+        sanitizeRemoteFileName,
+        normalizeRemoteDirectory,
+        joinRemotePath,
+        utf8ByteLength,
+        resolveScriptUploadTarget
     };
 }
 
