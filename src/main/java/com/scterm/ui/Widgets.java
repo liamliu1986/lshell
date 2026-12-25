@@ -15,6 +15,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.border.Border;
+import javax.imageio.ImageIO;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -33,6 +34,8 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.InputStream;
 
 /**
  * Shared Swing building blocks styled with the Scterm dark palette.
@@ -415,8 +418,21 @@ public final class Widgets {
 
     // ---- Decorative ------------------------------------------------------------------------
 
-    /** Paints a rounded gradient square with a ">_" mark, used as the Scterm logo. */
+    /** Loads the shared brand artwork packaged in the desktop JAR. */
+    static BufferedImage loadBrandImage() {
+        try (InputStream in = Widgets.class.getResourceAsStream("/brand-mark-128.png")) {
+            if (in != null) {
+                return ImageIO.read(in);
+            }
+        } catch (Exception ignored) {
+            // Use the vector fallback below if the resource is unavailable.
+        }
+        return null;
+    }
+
+    /** Brand mark rendered from the same artwork used by installers and launchers. */
     public static class BrandMark extends JComponent {
+        private static final BufferedImage ARTWORK = loadBrandImage();
         private final int size;
 
         public BrandMark(int size) {
@@ -432,22 +448,33 @@ public final class Widgets {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
                 int s = Math.min(getWidth(), getHeight());
-                RoundRectangle2D shape = new RoundRectangle2D.Float(0, 0, s, s, s * 0.3f, s * 0.3f);
-                g2.setPaint(new GradientPaint(0, 0, new Color(0x22d3ee), s, s, new Color(0x6366f1)));
-                g2.fill(shape);
-                g2.setColor(new Color(4, 18, 31));
-                g2.setStroke(new BasicStroke(Math.max(1.8f, s * 0.085f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                float left = s * 0.27f;
-                float midY = s * 0.46f;
-                float right = s * 0.46f;
-                g2.drawLine(Math.round(left), Math.round(s * 0.30f), Math.round(right), Math.round(midY));
-                g2.drawLine(Math.round(right), Math.round(midY), Math.round(left), Math.round(s * 0.62f));
-                g2.drawLine(Math.round(s * 0.55f), Math.round(s * 0.66f), Math.round(s * 0.74f), Math.round(s * 0.66f));
+                if (ARTWORK != null) {
+                    g2.drawImage(ARTWORK, 0, 0, s, s, null);
+                    return;
+                }
+                paintFallback(g2, s);
             } finally {
                 g2.dispose();
             }
+        }
+
+        static void paintFallback(Graphics2D g2, int s) {
+            RoundRectangle2D shape = new RoundRectangle2D.Float(0, 0, s, s, s * 0.226f, s * 0.226f);
+            g2.setPaint(new GradientPaint(0, 0, new Color(0x081627), s, s, new Color(0x6366f1)));
+            g2.fill(shape);
+            g2.setColor(Color.WHITE);
+            g2.setStroke(new BasicStroke(Math.max(1.8f, s * 0.078f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            float left = s * 0.363f;
+            float midX = s * 0.488f;
+            float topY = s * 0.459f;
+            float midY = s * 0.584f;
+            float bottomY = s * 0.709f;
+            g2.drawLine(Math.round(left), Math.round(topY), Math.round(midX), Math.round(midY));
+            g2.drawLine(Math.round(midX), Math.round(midY), Math.round(left), Math.round(bottomY));
+            g2.drawLine(Math.round(s * 0.553f), Math.round(bottomY), Math.round(s * 0.678f), Math.round(bottomY));
         }
     }
 

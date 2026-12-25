@@ -6,7 +6,7 @@
 
     <groupId>com.scterm</groupId>
     <artifactId>scterm</artifactId>
-    <version>0.6.0</version>
+    <version>0.6.1</version>
     <packaging>jar</packaging>
     <name>Smartchat Term</name>
     <description>Smartchat Term (SCterm) desktop — SSH workspace with an AI copilot and smart command completion</description>

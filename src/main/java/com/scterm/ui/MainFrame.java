@@ -19,9 +19,7 @@ import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import java.awt.BasicStroke;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -480,20 +478,17 @@ public class MainFrame extends JFrame {
     }
 
     private static BufferedImage buildAppIcon() {
-        int size = 64;
+        BufferedImage artwork = Widgets.loadBrandImage();
+        if (artwork != null) {
+            return artwork;
+        }
+        int size = 128;
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = image.createGraphics();
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Float(4, 4, 56, 56, 18, 18);
-            g2.setPaint(new java.awt.GradientPaint(4, 4, new Color(0x22d3ee), 60, 60, new Color(0x6366f1)));
-            g2.fill(shape);
-            g2.setColor(new Color(4, 18, 31));
-            g2.setStroke(new java.awt.BasicStroke(5f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-            g2.drawLine(18, 20, 30, 31);
-            g2.drawLine(30, 31, 18, 42);
-            g2.drawLine(36, 43, 47, 43);
+            Widgets.BrandMark.paintFallback(g2, size);
         } finally {
             g2.dispose();
         }

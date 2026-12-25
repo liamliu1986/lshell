@@ -380,7 +380,7 @@
 2. 桌面端与 Android 端共享的 Java 代码保持既定 Java 17 兼容约束和序列化约定。
 3. 正常流程、断开连接、超时、拒绝、配置缺失和旧数据升级均有测试或手工验收记录。
 4. `.\mvnw.cmd clean package`、`.\android\build-apk.ps1` 通过；涉及安装包时再运行 `.\installer\build-installer.ps1 -SkipJar`。
-5. 更新 README、`docs/GUIDE.md` 和必要的版本号；发布时必须同步 `pom.xml`、`android/app/build.gradle.kts` 的 `sctermVersion` / `versionCode`，以及 `UpdateSupport.CURRENT_VERSION`，并通过发版一致性测试。
+5. 更新 README、`docs/GUIDE.md` 和必要的版本号；发布时必须同步 `pom.xml`、`android/app/build.gradle.kts` 的 `sctermVersion` / `versionCode`，以及 `UpdateSupport.CURRENT_VERSION`，并通过发版一致性测试。若 README 截图包含侧栏版本号，升版后必须用隔离演示数据重新生成并目检截图。
 6. 如发布版本，提交并推送代码，上传 Windows 安装包与 Android APK，核对 Release 资产后清理新构建的 `dist` 文件。
 7. 用户已于 2026-12-24 明确授权：后续修复版本在完整测试、构建、签名和资产哈希回读通过后可自主发布，无需逐次确认；Release Notes 必须用中文写清修复内容、验证范围、已知限制和双端 SHA-256。
 

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="知了 · SCterm 图形标（透明底）">
+  <defs>
+    <linearGradient id="zl-bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#081627"/>
+      <stop offset="0.52" stop-color="#0E4B66"/>
+      <stop offset="1" stop-color="#6366F1"/>
+    </linearGradient>
+    <radialGradient id="zl-glow" cx="290" cy="210" r="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="zl-wing-fill" x1="0" y1="0" x2="520" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="zl-wing-edge" x1="0" y1="0" x2="520" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.48"/>
+    </linearGradient>
+    <path id="zl-wing" d="M0 0 C 60 -62, 290 -62, 470 -26 C 500 -18, 520 -10, 520 0 C 520 10, 500 18, 470 26 C 290 62, 60 62, 0 0 Z"/>
+    <g id="zl-veins" fill="none" stroke-linecap="round">
+      <path d="M0 0 C 80 -34, 260 -40, 500 -4"/>
+      <path d="M0 0 C 150 4, 340 2, 500 0"/>
+      <path d="M0 0 C 100 30, 270 36, 420 20"/>
+      <path d="M190 -27 L 200 1"/>
+      <path d="M330 -20 L 336 1"/>
+      <path d="M172 2 L 164 22"/>
+      <path d="M302 2 L 296 18"/>
+    </g>
+  </defs>
+  <g transform="translate(0,52)">
+    <g transform="translate(512,300) rotate(48)">
+      <use href="#zl-wing" fill="url(#zl-wing-fill)" stroke="url(#zl-wing-edge)" stroke-width="9"/>
+      <use href="#zl-veins" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="7"/>
+    </g>
+    <g transform="translate(512,300) rotate(132) scale(1,-1)">
+      <use href="#zl-wing" fill="url(#zl-wing-fill)" stroke="url(#zl-wing-edge)" stroke-width="9"/>
+      <use href="#zl-veins" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="7"/>
+    </g>
+    <g fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round">
+      <path d="M480 214 L 458 166"/>
+      <path d="M544 214 L 566 166"/>
+    </g>
+    <rect x="432" y="206" width="160" height="104" rx="52" fill="#FFFFFF"/>
+    <g fill="none" stroke="#FFFFFF" stroke-width="80" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M372 470 L 500 598 L 372 726"/>
+      <path d="M566 726 L 694 726"/>
+    </g>
+  </g>
+</svg>

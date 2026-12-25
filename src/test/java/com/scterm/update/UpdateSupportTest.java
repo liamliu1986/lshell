@@ -130,6 +130,15 @@ class UpdateSupportTest {
                 Pattern.compile("val sctermVersion = \"([^\"]+)\""));
         assertEquals(UpdateSupport.CURRENT_VERSION, androidVersion,
                 "UpdateSupport.CURRENT_VERSION 必须与 Android versionName 同步");
+
+        String readme = Files.readString(Path.of("README.md"), StandardCharsets.UTF_8);
+        assertTrue(readme.contains("Scterm-Setup-" + UpdateSupport.CURRENT_VERSION + ".exe"),
+                "README 必须指向当前 Windows 安装包版本");
+        assertTrue(readme.contains("Scterm-Android-" + UpdateSupport.CURRENT_VERSION + ".apk"),
+                "README 必须指向当前 Android 安装包版本");
+        assertTrue(Files.exists(Path.of("docs/RELEASE-v" + UpdateSupport.CURRENT_VERSION + ".md")),
+                "必须存在当前版本的中文发布说明");
+
         assertFalse(UpdateSupport.isNewer(UpdateSupport.CURRENT_VERSION, UpdateSupport.CURRENT_VERSION));
     }
 

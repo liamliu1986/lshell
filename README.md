@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/liamliu1986/scterm/releases/latest"><strong>下载最新版</strong></a>
   · <a href="docs/GUIDE.md">完整使用指南</a>
-  · <a href="docs/RELEASE-v0.6.0.md">v0.6.0 发布说明</a>
+  · <a href="docs/RELEASE-v0.6.1.md">v0.6.1 发布说明</a>
   · <a href="#开发与构建">开发构建</a>
 </p>
 
@@ -35,7 +35,7 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 | Android | 原生 WebView 外壳 + xterm.js + 共享核心服务 | `Scterm-Android-<版本>.apk` |
 | macOS / 其他 Linux | 可从源码构建可执行 JAR | `target/scterm.jar` |
 
-> 当前稳定版本：**v0.6.0**。该版本的 Release 中保留了 `Lshell-Setup-0.6.0.exe` 过渡别名；**后续版本不再生成或发布新的 `Lshell-*` 安装包**。历史 Release 中的旧资产继续保留可下载。
+> 当前稳定版本：**v0.6.1**。v0.6.0 的 Release 中保留了 `Lshell-Setup-0.6.0.exe` 过渡别名；**后续版本不再生成或发布新的 `Lshell-*` 安装包**。历史 Release 中的旧资产继续保留可下载。
 
 ---
 
@@ -47,12 +47,12 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
 
 <https://github.com/liamliu1986/scterm/releases/latest>
 
-- **Windows**：下载 `Scterm-Setup-0.6.0.exe`，双击按中文向导安装。按当前用户安装，通常不需要管理员权限，也无需单独安装 Java。
-- **Android**：下载 `Scterm-Android-0.6.0.apk`，允许安装未知来源应用后安装，支持 Android 8.0（API 26）及以上。
-- **Ubuntu / Debian**：当前可从源码构建 `Scterm-Ubuntu-0.6.0-amd64.deb`，然后执行：
+- **Windows**：下载 `Scterm-Setup-0.6.1.exe`，双击按中文向导安装。按当前用户安装，通常不需要管理员权限，也无需单独安装 Java。
+- **Android**：下载 `Scterm-Android-0.6.1.apk`，允许安装未知来源应用后安装，支持 Android 8.0（API 26）及以上。
+- **Ubuntu / Debian**：当前可从源码构建 `Scterm-Ubuntu-0.6.1-amd64.deb`，然后执行：
 
   ```bash
-  sudo apt install ./Scterm-Ubuntu-0.6.0-amd64.deb
+  sudo apt install ./Scterm-Ubuntu-0.6.1-amd64.deb
   ```
 
   安装后可从应用菜单启动 **Smartchat Term**，或在终端运行 `scterm`。包依赖 Ubuntu 24.04 提供的 OpenJDK 21 JRE；`apt` 会自动安装缺失依赖。
@@ -196,7 +196,7 @@ com.lshell.android
 
 1. 在旧版中导出连接；
 2. 保存 `lshell-connections` 或新版导出文件；
-3. 安装 `Scterm-Android-0.6.0.apk`；
+3. 安装 `Scterm-Android-0.6.1.apk`；
 4. 在新版中导入连接；
 5. 确认可用后再决定是否保留或卸载旧版。
 
@@ -297,7 +297,7 @@ target/scterm.jar
 脚本会构建 JAR、通过 `jpackage` 生成内置 Java 运行时的应用镜像，再调用 Inno Setup 输出到 `dist/`：
 
 ```text
-dist\Scterm-Setup-0.6.0.exe
+dist\Scterm-Setup-0.6.1.exe
 ```
 
 后续版本默认只生成 `Scterm-Setup-<版本>.exe`。如需为旧版更新器临时本地构建同内容别名，可执行：
@@ -325,13 +325,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\linux\build-deb.
 产物：
 
 ```text
-dist/Scterm-Ubuntu-0.6.0-amd64.deb
+dist/Scterm-Ubuntu-0.6.1-amd64.deb
 ```
 
 安装与卸载：
 
 ```bash
-sudo apt install ./dist/Scterm-Ubuntu-0.6.0-amd64.deb
+sudo apt install ./dist/Scterm-Ubuntu-0.6.1-amd64.deb
 sudo apt remove scterm
 ```
 
@@ -353,7 +353,7 @@ sudo apt remove scterm
 输出：
 
 ```text
-dist\Scterm-Android-0.6.0.apk
+dist\Scterm-Android-0.6.1.apk
 ```
 
 构建脚本会通过 `ANDROID_HOME` 或 `android/local.properties` 查找 Android SDK。正式发布必须持续使用同一签名密钥；可用 `SCTERM_KEYSTORE`、`SCTERM_KEYSTORE_PASSWORD`、`SCTERM_KEY_ALIAS` 和 `SCTERM_KEY_PASSWORD` 覆盖签名配置。使用 `-Debug` 可构建调试 APK。
@@ -378,6 +378,7 @@ Android 端还包含 `android/test/*.test.cjs` 回归测试，覆盖聊天历史
 ## 文档
 
 - [完整使用指南](docs/GUIDE.md)：模型配置、界面说明、SFTP、看板、FAQ 和故障排查；
+- [v0.6.1 发布说明](docs/RELEASE-v0.6.1.md)：知了品牌图标、AI 按需连接、审批超时与工具循环保护；
 - [v0.6.0 发布说明](docs/RELEASE-v0.6.0.md)：品牌迁移、兼容策略、校验值和升级说明；
 - [AI 多连接运维工作台开发计划](docs/AI-MULTI-HOST-PLAN.md)：后续设计与开发规划；
 - [第三方组件许可](THIRD-PARTY-NOTICES.md)：依赖和字体许可声明。
