@@ -98,15 +98,19 @@ public class ConnectionSidebar extends JPanel {
         // ---- Header: brand + settings ----
         JPanel header = Widgets.transparent(new BorderLayout());
         header.setBorder(BorderFactory.createEmptyBorder(14, 14, 10, 10));
-        JPanel brand = Widgets.transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JPanel brand = new JPanel();
+        brand.setOpaque(false);
+        brand.setLayout(new BoxLayout(brand, BoxLayout.X_AXIS));
         Widgets.BrandMark mark = new Widgets.BrandMark(34);
+        mark.setAlignmentY(Component.CENTER_ALIGNMENT);
         brand.add(mark);
         brand.add(Box.createHorizontalStrut(10));
         JPanel brandText = Widgets.transparent(new BorderLayout(0, 1));
-        JLabel name = Widgets.boldLabel("Smartchat Term", 16, Theme.TEXT);
+        JLabel name = Widgets.boldLabel("SCterm", 16, Theme.TEXT);
         JLabel tag = Widgets.label("SSH 智能工作台", 10.5f, Theme.TEXT_FAINT);
         brandText.add(name, BorderLayout.NORTH);
         brandText.add(tag, BorderLayout.SOUTH);
+        brandText.setAlignmentY(Component.CENTER_ALIGNMENT);
         brand.add(brandText);
         header.add(brand, BorderLayout.WEST);
 

@@ -55,7 +55,7 @@ public class MainFrame extends JFrame {
     private final FileManagerPanel filePanel;
 
     public MainFrame(AppContext context) {
-        super("Smartchat Term · SSH 智能工作台");
+        super("SCterm · SSH 智能工作台");
         this.context = context;
 
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -438,8 +438,8 @@ public class MainFrame extends JFrame {
         dashboardPanel.setSession(session);
         filePanel.setSession(session);
         updateDockToolState();
-        setTitle(active == null ? "Smartchat Term · SSH 智能工作台"
-                : "Smartchat Term · " + active.name() + " — " + active.username() + "@" + active.host());
+        setTitle(active == null ? "SCterm · SSH 智能工作台"
+                : "SCterm · " + active.name() + " — " + active.username() + "@" + active.host());
     }
 
     // ---- Shortcuts & lifecycle -------------------------------------------------------------

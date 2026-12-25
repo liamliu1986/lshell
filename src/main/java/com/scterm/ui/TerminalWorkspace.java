@@ -114,7 +114,7 @@ public class TerminalWorkspace extends JPanel {
         column.add(mark);
         column.add(Box.createVerticalStrut(22));
 
-        JLabel title = new JLabel("欢迎使用 Smartchat Term");
+        JLabel title = new JLabel("欢迎使用 SCterm");
         title.setFont(Theme.uiBold(26));
         title.setForeground(Theme.TEXT);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
