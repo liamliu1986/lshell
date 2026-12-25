@@ -795,7 +795,9 @@ public class NativeBridge {
                 longOrNull(payload, "durationMs"),
                 integerOrNull(payload, "outputLength"),
                 booleanOrNull(payload, "outputTruncated"),
-                text(payload, "errorMessage"));
+                text(payload, "errorMessage"),
+                text(payload, "eventType"),
+                text(payload, "detail"));
     }
 
     private static Integer integerOrNull(JsonNode payload, String field) {

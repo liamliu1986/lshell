@@ -65,6 +65,13 @@ test('上传目标优先使用消息绑定会话，本地入口使用当前 AI �
     );
 });
 
+test('上传后执行命令使用安全引号，并在勾选执行位时先 chmod', () => {
+    assert.equal(app.shellQuote("/srv/a'b.sh"), "'/srv/a'\\''b.sh'");
+    assert.equal(app.uploadedScriptRunCommand('/srv/a b.sh', false), "'/srv/a b.sh'");
+    assert.equal(app.uploadedScriptRunCommand('/srv/a b.sh', true),
+        "chmod +x '/srv/a b.sh' && '/srv/a b.sh'");
+});
+
 test('AI 面板包含本地脚本入口，选择结果进入同一上传预览', () => {
     const html = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/www/index.html'), 'utf8');
     assert.match(html, /id="ai-upload-local-script"/);

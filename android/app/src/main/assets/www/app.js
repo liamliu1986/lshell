@@ -272,6 +272,9 @@ function resolveScriptUploadTarget(entry, currentTarget, openSession) {
                 name: conn.name, description: aiConnectionDescription(conn), sessionBound: true
             });
         }
+        if (!openSession) {
+            return Promise.reject(new Error('目标 SSH 会话未建立；脚本未上传，也不会改发其他连接。'));
+        }
         return Promise.resolve(openSession(conn)).then(opened => ({
             sessionId: opened.sessionId, connectionId: conn.id,
             name: conn.name, description: aiConnectionDescription(conn), sessionBound: true
@@ -3276,10 +3279,11 @@ function showScriptUploadModal(options) {
         '<div class="form-group"><label class="form-label">UTF-8 字节数</label>' +
         '<input class="form-input" value="' + esc(sizeText) + '" readonly></div></div>' +
         '<label class="form-check"><input type="checkbox" id="su-exec"> 上传后通过 SFTP 属性添加执行权限（不执行脚本）</label>' +
-        '<div class="form-hint">上传与执行分离：本次只上传。脚本不会自动运行；如需执行，将另行显示完整命令并经过风险确认。</div>' +
+        '<div class="form-hint">上传与执行分离：可先只上传；若选择上传后执行，上传成功后还会显示完整命令和独立风险卡片，需再次批准。</div>' +
         '<div class="form-error" id="su-error"></div></div>' +
         '<div class="modal-foot"><button class="btn" data-modal-close>取消</button>' +
-        '<button class="btn primary" id="su-submit">确认上传</button></div>',
+        '<button class="btn" id="su-submit">只上传</button>' +
+        '<button class="btn primary" id="su-submit-run">上传并执行…</button></div>',
         root => {
             const dirInput = root.querySelector('#su-dir');
             const nameInput = root.querySelector('#su-name');
@@ -3287,10 +3291,11 @@ function showScriptUploadModal(options) {
             const execInput = root.querySelector('#su-exec');
             const errorBox = root.querySelector('#su-error');
             const submit = root.querySelector('#su-submit');
+            const submitRun = root.querySelector('#su-submit-run');
             if (options.initialDir) {
                 root.querySelector('#su-dir-hint').textContent = '目录来自终端 OSC 7 上报；仍可修改。';
             }
-            submit.addEventListener('click', async () => {
+            const submitUpload = async runAfter => {
                 const directory = normalizeRemoteDirectory(dirInput.value);
                 const fileName = sanitizeRemoteFileName(nameInput.value);
                 if (!dirInput.value.trim() || !directory.startsWith('/')) {
@@ -3314,7 +3319,9 @@ function showScriptUploadModal(options) {
                     if (!ok) return;
                 }
                 submit.disabled = true;
+                submitRun.disabled = true;
                 submit.textContent = '上传中…';
+                submitRun.textContent = '上传中…';
                 errorBox.textContent = '';
                 try {
                     const result = await call('sftp.uploadText', {
@@ -3327,22 +3334,92 @@ function showScriptUploadModal(options) {
                         conflictPolicy: policy,
                         addExecutePermission: !!execInput.checked
                     });
-                    closeModal();
                     const finalPath = (result && result.remotePath) || joinRemotePath(directory, fileName);
+                    const correlationId = (result && result.correlationId)
+                        || ('upload_' + Date.now().toString(36));
+                    closeModal();
                     toast('脚本已上传：' + finalPath, 'success');
-                    pushNotice('脚本已上传到 ' + finalPath + '。上传动作不会自动执行；可在终端检查后手动运行，或在 AI 中另行请求批准执行。');
+                    if (runAfter) {
+                        prepareUploadedScriptExecution(target, finalPath, policy,
+                            !!execInput.checked, correlationId);
+                    } else {
+                        pushNotice('脚本已上传到 ' + finalPath + '。上传动作不会自动执行；可在终端检查后手动运行，或在 AI 中另行请求批准执行。');
+                    }
                 } catch (err) {
                     submit.disabled = false;
-                    submit.textContent = '确认上传';
+                    submitRun.disabled = false;
+                    submit.textContent = '只上传';
+                    submitRun.textContent = '上传并执行…';
                     errorBox.textContent = '上传失败：' + (err.message || err);
                 }
-            });
+            };
+            submit.addEventListener('click', () => submitUpload(false));
+            submitRun.addEventListener('click', () => submitUpload(true));
         }
     );
 }
 
 function pushNotice(text) {
     ai.entries.push({ type: 'notice', text });
+    renderAi();
+}
+
+function shellQuote(value) {
+    return "'" + String(value == null ? '' : value).replace(/'/g, "'\\''") + "'";
+}
+
+function uploadedScriptRunCommand(remotePath, addExecutePermission) {
+    const quoted = shellQuote(remotePath);
+    return addExecutePermission ? 'chmod +x ' + quoted + ' && ' + quoted : quoted;
+}
+
+async function prepareUploadedScriptExecution(target, remotePath, policy, addExecutePermission, correlationId) {
+    const command = uploadedScriptRunCommand(remotePath, addExecutePermission);
+    const approved = await confirmDialog('确认执行刚上传的脚本',
+        '目标：' + target.name + '\n路径：' + remotePath +
+        '\n冲突策略：' + policy +
+        '\n执行位：' + (addExecutePermission ? '上传时通过 SFTP 属性添加' : '未额外添加') +
+        '\n\n完整命令：\n' + command +
+        '\n\n这是上传后的独立执行授权。拒绝或取消都不会删除已上传文件。',
+        '继续到风险确认', true);
+    if (!approved) {
+        pushNotice('已取消上传后的执行；脚本已保留在 ' + remotePath + '，本次未运行。');
+        return;
+    }
+    const call = {
+        id: correlationId,
+        name: 'run_command',
+        command,
+        explanation: '执行刚上传到 ' + remotePath + ' 的脚本；上传与执行分别授权和审计。',
+        sessionId: target.sessionId,
+        connectionId: target.connectionId,
+        connectionName: target.name
+    };
+    const entry = {
+        type: 'assistant',
+        content: '已上传脚本 `' + remotePath + '`。请在下方核对完整命令、风险提示和目标后决定是否执行；上传动作本身没有运行脚本。',
+        target: target.name + (target.description ? ' · ' + target.description : ''),
+        sessionId: target.sessionId,
+        connectionId: target.connectionId,
+        uploadCorrelationId: correlationId,
+        standaloneUploadExecution: true,
+        tools: [{
+            call,
+            status: 'pending',
+            risk: assessCommandRisk(command),
+            timeoutSeconds: AI_COMMAND_TIMEOUT_DEFAULT
+        }]
+    };
+    ai.entries.push(entry);
+    ai.pendingEntry = entry;
+    ai.pendingSession = target.sessionId;
+    ai.awaitingApproval = true;
+    entry.tools.forEach(tool => recordToolAudit(entry, tool, {
+        approval: 'PENDING',
+        status: 'WAITING_APPROVAL',
+        toolCallId: correlationId
+    }));
+    updateAiInputState();
     renderAi();
 }
 
@@ -3616,7 +3693,8 @@ function auditToolPayload(entry, tool, patch) {
         riskReasons: risk.reasons || [],
         compound: !!risk.compound,
         approval: tool.approval || 'PENDING',
-        status: tool.status || 'PENDING'
+        status: tool.status || 'PENDING',
+        eventType: 'COMMAND'
     }, patch || {});
 }
 
@@ -3839,7 +3917,9 @@ function checkBatchComplete(entry, sessionId, continueWithAi) {
     ai.pendingEntry = null;
     updateAiInputState();
     renderAi();
-    if (continueWithAi !== false) requestAi(sessionId, ai.generation);
+    if (continueWithAi !== false && !entry.standaloneUploadExecution) {
+        requestAi(sessionId, ai.generation);
+    }
 }
 
 function newChat() {
@@ -4730,7 +4810,10 @@ if (typeof module !== 'undefined' && module.exports) {
         resolveScriptUploadTarget,
         openScriptUploadPreview,
         openLocalScriptForUpload,
-        pickLocalScript
+        pickLocalScript,
+        shellQuote,
+        uploadedScriptRunCommand,
+        prepareUploadedScriptExecution
     };
 }
 

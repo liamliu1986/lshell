@@ -319,9 +319,9 @@
 - [x] 支持手动输入远程目录、浏览远程目录和新建目录。
 - [x] 目标文件已存在时提供取消、覆盖、重命名和备份选项。
 - [x] 上传成功后可选择是否添加执行权限；该变更高亮展示。
-- [x] “只上传不执行”和“上传后执行”分开确认，执行前再次展示完整命令。
+- [x] 桌面端“只上传不执行”和“上传后执行”分开确认，执行前再次展示完整命令；Android 端同样在上传成功后生成独立风险卡片并复用批准链。
 - [x] 上传结果记录路径、校验值、备份路径和执行结果。
-- [~] Android 端使用系统文件选择器完成脚本选择与预览；文件面板保留通用 SAF 二进制上传，超大脚本仍走该通道。
+- [x] Android 端使用系统文件选择器完成脚本选择、预览与上传；文件面板保留通用 SAF 二进制上传，超大脚本仍走该通道。
 
 **验收标准**：AI 生成的 `check.sh` 可发送到 A 的指定目录；覆盖已有脚本前有明确确认；上传和执行是两条独立审计记录，不会在上传后未经批准自动运行。
 
@@ -341,10 +341,11 @@
 - 桌面 `AuditDialog` 标题扩展为“命令与上传审计日志”，新增事件类型筛选（全部/命令执行/脚本上传）、类型列、中文审批/状态标签、上传详情展示；`AuditService.query(...)` 增加 `eventType` 过滤重载，旧查询签名保持兼容。
 - 桌面上传审计生成 `upload_*` 关联 ID，并写入审计记录的 `toolCallId` 与 `detail.correlation`；若用户选择“上传并执行”，后续命令风险卡片和该命令的多条审批/执行审计复用同一 ID，便于从一次上传追踪到独立执行授权。
 - Android AI Markdown 代码块新增“上传脚本”按钮；JS 侧实现默认文件名、文件名清洗、远程绝对目录归一化、UTF-8 字节数、目标会话绑定和上传预览弹窗。弹窗支持目录/文件名、上传前同步计算并展示 SHA-256、`FAIL/OVERWRITE/RENAME/BACKUP` 策略、执行位勾选；覆盖和备份需二次确认。未知 OSC 7 cwd 时目录留空并警告，不使用 SFTP home 或猜测路径冒充终端目录。
-- Android `NativeBridge` 新增 `sftp.uploadText`，复用共享 `RemoteScriptUploadPlan/Uploads/UploadService`，通过 SFTP 属性设置执行位，不执行脚本；上传成功/失败写入 `FILE_UPLOAD` 审计（含 `correlationId`、路径、SHA-256、字节数、策略、备份路径、执行位），不记录脚本正文。Android 本刀只交付“只上传”，上传后执行仍走既有命令审批链路，不在移动端自动运行。
+- Android `NativeBridge` 新增 `sftp.uploadText`，复用共享 `RemoteScriptUploadPlan/Uploads/UploadService`，通过 SFTP 属性设置执行位，不执行脚本；上传成功/失败写入 `FILE_UPLOAD` 审计（含 `correlationId`、路径、SHA-256、字节数、策略、备份路径、执行位），不记录脚本正文。Android 上传与执行分离，上传后执行仍走既有命令审批链路，不在移动端自动运行。
 - Android AI 头部新增“上传脚本”入口，通过独立 `REQUEST_PICK_SCRIPT` 走系统 SAF `ACTION_OPEN_DOCUMENT` 单选文本脚本；原生层读取 content Uri 为字节和 UTF-8 文本，限制 2 MB，并回传显示名、字节数、SHA-256 和文本。JS 复用代码块上传的同一预览弹窗、目标绑定、冲突策略、执行位、`sftp.uploadText` 和审计链路；不复制到固定临时文件，也不改变文件面板原有多文件二进制 `sftp.pickUpload`/`uploadFromUris(...)` 流程。
-- 验证：桌面 `mvnw test` 全量 **218 tests** 通过；Android `node --test android/test/*.test.cjs` 共 **23 tests** 通过；`node --check app.js` 通过；Android `gradlew --no-daemon assembleDebug` 通过。
-- 待人工验收：真实 SFTP 上的冲突、备份、重命名、`chmod` 属性、Android 代码块上传、SAF content Uri 兼容性和超大文件提示；网络设备未知 cwd 仍应保持未知并要求人工确认目录。
+- Android 上传弹窗提供“只上传”和“上传并执行…”：后者先二次展示完整命令，上传成功后创建独立 `ToolCallDto` 风险卡片，复用既有风险评估、超时、批准/拒绝/取消、`sessions.exec` 和命令审计；上传审计与执行审计共用 `upload_*` 关联 ID，上传动作本身不会自动运行脚本。Android `audit.record` 桥已补齐 `eventType/detail` 到 22 参 `AuditRecord`，避免移动端上传审计类型和关联详情丢失。
+- 验证：桌面 `mvnw test` 全量 **218 tests** 通过；Android `node --test android/test/*.test.cjs` 共 **24 tests** 通过；`node --check app.js` 通过；Android `gradlew --no-daemon assembleDebug` 通过。
+- 待人工验收：真实 SFTP 上的冲突、备份、重命名、`chmod` 属性、Android 代码块上传、SAF content Uri 兼容性、上传后执行审批链和超大文件提示；网络设备未知 cwd 仍应保持未知并要求人工确认目录。
 
 ### 3.4 远程文件/日志作为 AI 上下文
 
