@@ -294,13 +294,23 @@
 
 ### 3.2 获取真实工作目录
 
-- [ ] 研究并接入终端 Shell 集成/OSC 7 等目录上报机制。
-- [ ] 能获取活动 Shell 当前目录时，在 AI 上下文和上传对话框中显示。
-- [ ] 获取不到时明确标记为“未知”，由用户手动选择目录，不把家目录冒充当前目录。
-- [ ] 非交互式命令继续默认从家目录运行，并在提示词/界面说明 `cd`、`export` 不跨命令保留。
-- [ ] 评估为每个连接配置默认工作目录。
+- [x] 研究并接入终端 Shell 集成/OSC 7 等目录上报机制。
+- [x] 能获取活动 Shell 当前目录时，在 AI 上下文和上传对话框中显示。
+- [x] 获取不到时明确标记为“未知”，由用户手动选择目录，不把家目录冒充当前目录。
+- [x] 非交互式命令继续默认从家目录运行，并在提示词/界面说明 `cd`、`export` 不跨命令保留。
+- [x] 评估为每个连接配置默认工作目录：当前不新增独立配置项，优先使用 OSC 7 上报；未上报时由用户在文件面板显式选择/确认，避免静态默认目录与真实 Shell 状态不一致。
 
 **验收标准**：用户在终端 `cd /var/log` 后，上传对话框默认目标为 `/var/log`；无法识别时要求确认，而不是误传到其他目录。
+
+**实现记录（2026-12-25）**：
+
+- 桌面新增 `TerminalCwdParser`，流式解析 `ESC ] 7 ; file://host/path BEL/ST`，支持跨读取块、空主机、URL 编码、`.`/`..` 归一化和非法序列忽略；`SshTerminalSession.read` 在原始字符流上被动解析并提供 `currentWorkingDirectory()` 与 cwd 监听，不向远程 Shell 注入命令。
+- 桌面 `ChatContext` / `CompleteContext` 增加可空 `currentWorkingDirectory`，保留旧构造器兼容；`AiPrompts` 明确展示 OSC 7 目录，未知时提示“不要假定为家目录”，并继续说明非交互式 `run_command` 从家目录开始、`cd`/`export` 不跨命令保留。
+- 桌面 `FileManagerPanel` 初始优先进入终端已上报目录；SFTP 家目录仅用于浏览，未确认前上传会弹出目标目录确认。用户手动导航或确认上传后固定该面板目录，后续终端 `cd` 不抢导航，仅在状态栏提示差异。
+- Android `app.js` 新增同规则的流式 OSC 7 解析器、按会话保存 cwd/解析状态；AI 聊天与补全上下文携带 `currentWorkingDirectory`。文件面板同样优先使用 cwd，未知 SFTP 家目录在上传前弹确认；用户手动导航后不自动跳转。
+- Android `NativeBridge` 解析上下文中的新字段；桌面与 Android 共享 Java DTO/Prompt 源码。
+- 自动化验证：桌面 `mvnw test` 全量通过；Android `node --test android/test/*.test.cjs` 共 **8 组、19 tests** 全部通过，`node --check app.js` 与 Android `gradlew assembleDebug` 通过，`git diff --check` 通过。
+- 仍需真机/真实服务器验收：常见 Bash/Zsh OSC 7 配置下的自动跟随、网络设备不上报时的确认流程、Windows/Linux 桌面文件面板交互，以及 Android SAF 上传到确认目录的端到端体验。
 
 ### 3.3 脚本上传到指定连接目录
 

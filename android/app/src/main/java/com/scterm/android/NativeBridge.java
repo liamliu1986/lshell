@@ -705,7 +705,8 @@ public class NativeBridge {
         ChatContext context = null;
         JsonNode ctx = p.get("context");
         if (ctx != null && !ctx.isNull()) {
-            context = new ChatContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")));
+            context = new ChatContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")),
+                    text(ctx, "currentWorkingDirectory"));
         }
         return new ChatRequest(text(p, "sessionId"), text(p, "connectionId"),
                 text(p, "connectionName"), messages, context);
@@ -716,7 +717,8 @@ public class NativeBridge {
         CompleteContext context = null;
         JsonNode ctx = p.get("context");
         if (ctx != null && !ctx.isNull()) {
-            context = new CompleteContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")));
+            context = new CompleteContext(text(ctx, "terminalExcerpt"), stringList(ctx.get("recentCommands")),
+                    text(ctx, "currentWorkingDirectory"));
         }
         return new CompleteRequest(text(p, "input"), cursor, text(p, "sessionId"), context);
     }

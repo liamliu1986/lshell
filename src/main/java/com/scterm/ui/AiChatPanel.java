@@ -984,7 +984,8 @@ public class AiChatPanel extends JPanel {
         }
         ChatRequest request = new ChatRequest(sessionId, target.connectionId(), target.label(),
                 List.copyOf(history),
-                new ChatContext(workspace.excerptForSession(sessionId), workspace.recentCommands(sessionId)));
+                new ChatContext(workspace.excerptForSession(sessionId), workspace.recentCommands(sessionId),
+                        workspace.workingDirectoryForSession(sessionId)));
         requestInFlight = true;
         showThinking();
         updateInputState();

@@ -333,7 +333,7 @@ public class TerminalPane extends JPanel {
         String excerpt = excerpt();
         List<String> recent = workspace.recentCommands(sessionId);
         CompleteRequest request = new CompleteRequest(input, input.length(), sessionId,
-                new CompleteContext(excerpt, recent));
+                new CompleteContext(excerpt, recent, session.currentWorkingDirectory()));
         SwingWorker<CompleteResponse, Void> worker = new SwingWorker<>() {
             @Override
             protected CompleteResponse doInBackground() {

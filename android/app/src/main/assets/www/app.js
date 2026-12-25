@@ -91,6 +91,113 @@ function normalizeCommandTimeoutSeconds(value, fallback) {
     return Math.max(AI_COMMAND_TIMEOUT_MIN, Math.min(AI_COMMAND_TIMEOUT_MAX, parsed));
 }
 
+function parseOsc7Payload(payload) {
+    if (typeof payload !== 'string' || !payload.startsWith('7;')) return null;
+    let uri = payload.slice(2).trim();
+    if (!uri) return null;
+    let path;
+    if (uri.startsWith('file://')) {
+        const rest = uri.slice('file://'.length);
+        const slash = rest.indexOf('/');
+        if (slash < 0) return null;
+        path = rest.slice(slash);
+    } else if (uri.startsWith('file:')) {
+        path = uri.slice('file:'.length);
+    } else if (uri.startsWith('/')) {
+        path = uri;
+    } else {
+        return null;
+    }
+    try {
+        path = decodeURIComponent(path);
+    } catch {
+        return null;
+    }
+    if (!path.startsWith('/')) return null;
+    const stack = [];
+    path.split('/').forEach(part => {
+        if (!part || part === '.') return;
+        if (part === '..') stack.pop();
+        else stack.push(part);
+    });
+    let normalized = '/' + stack.join('/');
+    if (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
+    return normalized;
+}
+
+function createOsc7State() {
+    return { mode: 'normal', payload: '' };
+}
+
+function feedOsc7(state, text) {
+    if (!state || typeof text !== 'string' || !text) return null;
+    let latest = null;
+    for (const ch of text) {
+        if (state.mode === 'normal') {
+            if (ch === '\u001B') {
+                state.mode = 'esc';
+                state.payload = '';
+            }
+        } else if (state.mode === 'esc') {
+            if (ch === ']') {
+                state.mode = 'osc';
+            } else {
+                state.mode = 'normal';
+                state.payload = '';
+            }
+        } else if (state.mode === 'osc') {
+            if (ch === '\u0007') {
+                const parsed = parseOsc7Payload(state.payload);
+                if (parsed) latest = parsed;
+                state.mode = 'normal';
+                state.payload = '';
+            } else if (ch === '\u001B') {
+                state.mode = 'osc-esc';
+            } else if (state.payload.length < 8192) {
+                state.payload += ch;
+            }
+        } else if (state.mode === 'osc-esc') {
+            if (ch === '\\') {
+                const parsed = parseOsc7Payload(state.payload);
+                if (parsed) latest = parsed;
+                state.mode = 'normal';
+                state.payload = '';
+            } else if (ch === ']') {
+                state.mode = 'osc';
+                state.payload = '';
+            } else {
+                state.mode = 'normal';
+                state.payload = '';
+            }
+        }
+    }
+    return latest;
+}
+
+function rememberTerminalCwd(sessionId, text) {
+    if (!sessionId) return null;
+    let parser = state.osc7States.get(sessionId);
+    if (!parser) {
+        parser = createOsc7State();
+        state.osc7States.set(sessionId, parser);
+    }
+    const cwd = feedOsc7(parser, text);
+    if (cwd) state.termCwds.set(sessionId, cwd);
+    return cwd;
+}
+
+function terminalCwdForSession(sessionId) {
+    return sessionId ? (state.termCwds.get(sessionId) || null) : null;
+}
+
+function resolveInitialRemoteDir(reportedCwd) {
+    return typeof reportedCwd === 'string' && reportedCwd.startsWith('/') ? reportedCwd : null;
+}
+
+function uploadNeedsConfirmation(pathConfirmed, remotePath) {
+    return !pathConfirmed || !resolveInitialRemoteDir(remotePath);
+}
+
 function countAiToolRounds(messages, sessionId) {
     if (!Array.isArray(messages)) return 0;
     return messages.reduce((count, message) => {
@@ -117,6 +224,8 @@ const state = {
     lastConnection: null,  // for reconnect
     connecting: null,
     termBuffers: new Map(),
+    termCwds: new Map(),
+    osc7States: new Map(),
     closedSessions: new Set(),
     recentCommands: [],
     sessionRecentCommands: {},
@@ -151,6 +260,8 @@ const files = {
     sessionId: null,
     path: null,
     home: null,
+    pathConfirmed: false,
+    pathPinned: false,
     entries: [],
     seq: 0,
     loading: false,
@@ -768,6 +879,12 @@ function handleSessionClosed(sessionId) {
 
 window.__termEvent = function (type, sessionId, text) {
     if (type === 'data') {
+        const changedCwd = rememberTerminalCwd(sessionId, text);
+        if (changedCwd && state.view === 'files' && files.sessionId === sessionId
+                && sessionId === liveSessionId() && !files.pathPinned
+                && !files.loading && !files.uploading && changedCwd !== files.path) {
+            loadFiles(changedCwd, true, false);
+        }
         if (state.active && state.active.sessionId === sessionId && state.active.term) {
             state.active.term.write(text);
         } else if (!state.closedSessions.has(sessionId)) {
@@ -1054,7 +1171,11 @@ function requestCompletion() {
         input,
         cursor: input.length,
         sessionId: sid,
-        context: { terminalExcerpt: getTerminalExcerpt(), recentCommands: state.recentCommands.slice(-30) }
+        context: {
+            terminalExcerpt: getTerminalExcerpt(),
+            recentCommands: state.recentCommands.slice(-30),
+            currentWorkingDirectory: terminalCwdForSession(sid)
+        }
     }).then(resp => {
         if (seq !== completion.seq) return;
         completion.pending = false;
@@ -3104,7 +3225,8 @@ function requestAi(preferredSessionId, requestGeneration) {
         context: {
             terminalExcerpt: sessionId === liveSessionId() ? getTerminalExcerpt() : '',
             recentCommands: (state.sessionRecentCommands && state.sessionRecentCommands[sessionId])
-                || (sessionId === liveSessionId() ? state.recentCommands.slice(-30) : [])
+                || (sessionId === liveSessionId() ? state.recentCommands.slice(-30) : []),
+            currentWorkingDirectory: terminalCwdForSession(sessionId)
         }
     }).then(resp => {
         if (gen !== ai.generation) return;
@@ -3817,6 +3939,8 @@ function resetFiles(sid) {
     files.sessionId = sid;
     files.path = null;
     files.home = null;
+    files.pathConfirmed = false;
+    files.pathPinned = false;
     files.entries = [];
     files.seq++;
     files.loading = false;
@@ -3836,31 +3960,42 @@ function enterFiles() {
     if (!sid) return;
     if (files.sessionId !== sid) {
         resetFiles(sid);
-        loadFiles(null);
+        const cwd = terminalCwdForSession(sid);
+        loadFiles(resolveInitialRemoteDir(cwd), !!cwd);
     } else if (!files.path && !files.loading && !files.uploading) {
-        loadFiles(null);
+        const cwd = terminalCwdForSession(sid);
+        loadFiles(resolveInitialRemoteDir(cwd), !!cwd);
     } else {
         updateFileButtons();
     }
 }
 
-async function loadFiles(path) {
+async function loadFiles(path, confirmed, pinned) {
     const sid = liveSessionId();
     if (!sid) return;
+    const requestedPath = typeof path === 'string' ? path.trim() : '';
+    const requestedConfirmed = confirmed === undefined ? !!requestedPath : !!confirmed;
+    const requestedPinned = pinned === undefined ? requestedConfirmed : !!pinned;
     const seq = ++files.seq;
     files.loading = true;
     updateFileButtons();
-    filesStatus(path ? '正在读取 ' + path + '…' : '正在读取目录…', 'busy');
+    filesStatus(requestedPath ? '正在读取 ' + requestedPath + '…' : '正在读取目录…', 'busy');
     try {
         const res = await call('sftp.list', { sessionId: sid, path: path || '' });
         if (seq !== files.seq || sid !== liveSessionId()) return;
         files.path = res.path;
         files.home = res.home;
+        files.pathConfirmed = requestedConfirmed;
+        files.pathPinned = requestedPinned;
         files.entries = Array.isArray(res.entries) ? res.entries : [];
         $('#files-path').value = res.path || '';
         const dirs = files.entries.filter(e => e.dir).length;
         const count = files.entries.length;
-        filesStatus('共 ' + count + ' 项（' + dirs + ' 个目录，' + (count - dirs) + ' 个文件）· ' + files.path, '');
+        if (!requestedConfirmed) {
+            filesStatus('当前显示 SFTP 初始目录 ' + files.path + '；终端 Shell 目录未知，上传前需确认目标。', 'warn');
+        } else {
+            filesStatus('共 ' + count + ' 项（' + dirs + ' 个目录，' + (count - dirs) + ' 个文件）· ' + files.path, '');
+        }
         renderFiles();
     } catch (err) {
         if (seq === files.seq && sid === liveSessionId()) {
@@ -3979,6 +4114,21 @@ async function pickDownload(entry, path) {
 async function pickUpload() {
     const sid = liveSessionId();
     if (!sid || !files.path || files.loading || files.uploading) return;
+    if (uploadNeedsConfirmation(files.pathConfirmed, files.path)) {
+        const ok = await confirmDialog(
+            '确认上传目标目录',
+            '终端尚未确认当前 Shell 目录。本次文件将上传到文件面板当前目录：\n' + files.path
+                + '\n\n请确认这就是目标目录；如不确定，请先取消并在路径栏输入或浏览正确目录。',
+            '确认并选择文件'
+        );
+        if (!ok) {
+            filesStatus('已取消上传；请先确认或选择远程目录。', '');
+            return;
+        }
+        files.pathConfirmed = true;
+        files.pathPinned = true;
+        updateFileButtons();
+    }
     files.uploading = true;
     updateFileButtons();
     filesStatus('请选择要上传的文件…', 'busy');
@@ -4172,12 +4322,18 @@ function bindEvents() {
     // Session tools: terminal / dashboard / files
     $$('#session-tools .tool-tab').forEach(tab => tab.addEventListener('click', () => setSessionView(tab.dataset.view)));
     $('#dash-refresh').addEventListener('click', () => dashPoll());
-    $('#files-up').addEventListener('click', () => { if (files.path) loadFiles(parentRemote(files.path)); });
-    $('#files-go').addEventListener('click', () => { if (!files.loading && !files.uploading) loadFiles($('#files-path').value.trim()); });
+    $('#files-up').addEventListener('click', () => { if (files.path) loadFiles(parentRemote(files.path), true); });
+    $('#files-go').addEventListener('click', () => {
+        if (!files.loading && !files.uploading) {
+            const requested = $('#files-path').value.trim();
+            if (requested) loadFiles(requested, true);
+        }
+    });
     $('#files-path').addEventListener('keydown', e => {
         if (e.key === 'Enter') {
             e.preventDefault();
-            if (!files.loading && !files.uploading) loadFiles($('#files-path').value.trim());
+            const requested = $('#files-path').value.trim();
+            if (!files.loading && !files.uploading && requested) loadFiles(requested, true);
         }
     });
     $('#files-upload').addEventListener('click', pickUpload);
@@ -4186,7 +4342,7 @@ function bindEvents() {
         if (!row || files.loading || files.uploading) return;
         const entry = files.entries[parseInt(row.dataset.fileIdx, 10)];
         if (!entry) return;
-        if (entry.dir) loadFiles(joinRemote(files.path || '/', entry.name));
+        if (entry.dir) loadFiles(joinRemote(files.path || '/', entry.name), true);
         else previewFile(entry);
     });
 
@@ -4241,7 +4397,12 @@ if (typeof module !== 'undefined' && module.exports) {
         AI_COMMAND_TIMEOUT_MAX,
         isFolderExpanded,
         toggleFolderExpansion,
-        revealFolderPath
+        revealFolderPath,
+        parseOsc7Payload,
+        createOsc7State,
+        feedOsc7,
+        resolveInitialRemoteDir,
+        uploadNeedsConfirmation
     };
 }
 

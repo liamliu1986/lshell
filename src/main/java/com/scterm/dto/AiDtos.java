@@ -9,8 +9,12 @@ public final class AiDtos {
 
     public record ChatContext(
             String terminalExcerpt,
-            List<String> recentCommands
+            List<String> recentCommands,
+            String currentWorkingDirectory
     ) {
+        public ChatContext(String terminalExcerpt, List<String> recentCommands) {
+            this(terminalExcerpt, recentCommands, null);
+        }
     }
 
     public record ChatRequest(
@@ -113,8 +117,12 @@ public final class AiDtos {
 
     public record CompleteContext(
             String terminalExcerpt,
-            List<String> recentCommands
+            List<String> recentCommands,
+            String currentWorkingDirectory
     ) {
+        public CompleteContext(String terminalExcerpt, List<String> recentCommands) {
+            this(terminalExcerpt, recentCommands, null);
+        }
     }
 
     public record CompletionSuggestion(String suffix, String description) {

@@ -9,6 +9,7 @@ import com.scterm.common.ApiException;
 import com.scterm.dto.SshDtos.ExecResult;
 import com.scterm.dto.SshDtos.SessionInfo;
 import com.scterm.service.ConnectionService.ConnectionRuntime;
+import com.scterm.terminal.TerminalCwdParser;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +45,8 @@ public class SshTerminalSession implements TtyConnector {
     private final InputStreamReader reader;
     private final Consumer<SshTerminalSession> onTerminated;
     private final List<Runnable> closeListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<String>> cwdListeners = new CopyOnWriteArrayList<>();
+    private final TerminalCwdParser cwdParser = new TerminalCwdParser();
     private final CountDownLatch closed = new CountDownLatch(1);
     private final AtomicBoolean finishStarted = new AtomicBoolean(false);
     private final Object writeLock = new Object();
@@ -112,6 +115,18 @@ public class SshTerminalSession implements TtyConnector {
         if (!connected && closeListeners.remove(listener)) {
             // Lost a race with finish(); the listener was not invoked yet.
             listener.run();
+        }
+    }
+
+    /** Returns the latest OSC 7 reported shell directory, or {@code null} when unknown. */
+    public String currentWorkingDirectory() {
+        return cwdParser.currentDirectory();
+    }
+
+    /** Registers a callback invoked when the remote shell reports a changed directory. */
+    public void addCwdListener(Consumer<String> listener) {
+        if (listener != null) {
+            cwdListeners.add(listener);
         }
     }
 
@@ -190,6 +205,16 @@ public class SshTerminalSession implements TtyConnector {
                 if (count < 0) {
                     finish();
                     return count;
+                }
+                String changedCwd = cwdParser.accept(cbuf, offset, count);
+                if (changedCwd != null) {
+                    for (Consumer<String> listener : cwdListeners) {
+                        try {
+                            listener.accept(changedCwd);
+                        } catch (RuntimeException ignored) {
+                            // 目录监听只用于 UI 提示，不能影响终端读取线程。
+                        }
+                    }
                 }
                 ShellCommandCapture capture = activeCapture;
                 if (capture == null) {

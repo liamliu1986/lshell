@@ -16,6 +16,7 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
@@ -76,6 +77,8 @@ public class FileManagerPanel extends JPanel {
     private String sftpSessionId;
     private SshTerminalSession session;
     private String currentPath;
+    private boolean pathConfirmed;
+    private boolean pathPinned;
     private boolean active;
     private boolean busy;
 
@@ -142,7 +145,7 @@ public class FileManagerPanel extends JPanel {
         upBtn = Widgets.secondaryButton("上一级", Icons.of("arrow-left", 13, Theme.TEXT_SOFT));
         upBtn.addActionListener(e -> goUp());
         refreshBtn = Widgets.secondaryButton("刷新", Icons.of("refresh", 13, Theme.TEXT_SOFT));
-        refreshBtn.addActionListener(e -> loadDirectory(currentPath));
+        refreshBtn.addActionListener(e -> loadDirectory(currentPath, pathConfirmed, pathPinned));
         pathField.setFont(Theme.mono(12.5f));
         pathField.addActionListener(e -> navigateFromField());
         JButton goBtn = Widgets.secondaryButton("转到", Icons.of("arrow-right", 13, Theme.TEXT_SOFT));
@@ -209,7 +212,7 @@ public class FileManagerPanel extends JPanel {
                     if (row >= 0 && row < entries.size()) {
                         RemoteEntry entry = entries.get(row);
                         if (entry.dir()) {
-                            loadDirectory(entry.path());
+                            loadDirectory(entry.path(), true, true);
                         } else {
                             previewEntry(entry);
                         }
@@ -255,6 +258,8 @@ public class FileManagerPanel extends JPanel {
         closeSftp();
         this.session = session;
         this.currentPath = null;
+        this.pathConfirmed = false;
+        this.pathPinned = false;
         this.busy = false;
         entries.clear();
         model.setRowCount(0);
@@ -270,8 +275,11 @@ public class FileManagerPanel extends JPanel {
             connectionLabel.setForeground(Theme.TEXT_SOFT);
             statusLabel.setText("准备连接 SFTP…");
             statusLabel.setForeground(Theme.TEXT_FAINT);
+            final SshTerminalSession boundSession = session;
+            session.addCwdListener(cwd -> onTerminalWorkingDirectoryChanged(boundSession, cwd));
             if (active) {
-                loadDirectory(null);
+                String initialCwd = session.currentWorkingDirectory();
+                loadDirectory(resolveInitialRemoteDir(initialCwd), isKnownRemoteDir(initialCwd), false);
             }
         }
     }
@@ -284,7 +292,8 @@ public class FileManagerPanel extends JPanel {
                 setSession(current);
             }
             if (session != null && currentPath == null && !busy) {
-                loadDirectory(null);
+                String initialCwd = session.currentWorkingDirectory();
+                loadDirectory(resolveInitialRemoteDir(initialCwd), isKnownRemoteDir(initialCwd), false);
             }
         } else {
             hideProgress();
@@ -293,8 +302,37 @@ public class FileManagerPanel extends JPanel {
 
     public void refreshNow() {
         if (session != null) {
-            loadDirectory(currentPath);
+            loadDirectory(currentPath, pathConfirmed, pathPinned);
         }
+    }
+
+    private void onTerminalWorkingDirectoryChanged(SshTerminalSession source, String cwd) {
+        SwingUtilities.invokeLater(() -> {
+            if (session != source || session == null || cwd == null || cwd.isBlank() || busy || !active) {
+                return;
+            }
+            if (pathPinned && currentPath != null) {
+                // 用户已经手动浏览/固定过目录，不抢导航；只在状态中提示终端目录已变化。
+                if (!cwd.equals(currentPath)) {
+                    statusLabel.setForeground(Theme.AMBER);
+                    statusLabel.setText("终端当前目录已变为 " + cwd + "；文件面板仍停留在 " + currentPath);
+                }
+                return;
+            }
+            loadDirectory(cwd, true, false);
+        });
+    }
+
+    static String resolveInitialRemoteDir(String reportedCwd) {
+        return isKnownRemoteDir(reportedCwd) ? reportedCwd : null;
+    }
+
+    static boolean isKnownRemoteDir(String reportedCwd) {
+        return reportedCwd != null && !reportedCwd.isBlank() && reportedCwd.startsWith("/");
+    }
+
+    static boolean requiresUploadConfirmation(boolean pathConfirmed, String currentPath) {
+        return !pathConfirmed || !isKnownRemoteDir(currentPath);
     }
 
     private void closeSftp() {
@@ -347,7 +385,7 @@ public class FileManagerPanel extends JPanel {
             base = "/";
         } else if (text.equals("~") || text.startsWith("~/")) {
             if (currentPath == null) {
-                loadDirectory(null);
+                loadDirectory(null, false, false);
                 return;
             }
             base = currentPath;
@@ -364,7 +402,7 @@ public class FileManagerPanel extends JPanel {
         } else {
             target = normalizeRemote(base + "/" + text);
         }
-        loadDirectory(target);
+        loadDirectory(target, true, true);
     }
 
     private void loadDirectoryByInput(String input) {
@@ -397,7 +435,7 @@ public class FileManagerPanel extends JPanel {
                     return;
                 }
                 try {
-                    applyListing(get());
+                    applyListing(get(), true, true);
                 } catch (Exception ex) {
                     handleError("读取目录失败", ex);
                 }
@@ -410,15 +448,17 @@ public class FileManagerPanel extends JPanel {
             return;
         }
         String parent = parentRemote(currentPath);
-        loadDirectory(parent);
+        loadDirectory(parent, true, true);
     }
 
-    private void loadDirectory(String path) {
+    private void loadDirectory(String path, boolean confirmed, boolean pinned) {
         if (session == null || busy) {
             return;
         }
         final SshTerminalSession target = session;
         final String requested = path;
+        final boolean requestedConfirmed = confirmed;
+        final boolean requestedPinned = pinned;
         busy = true;
         updateActionState();
         statusLabel.setText("正在读取目录…");
@@ -451,7 +491,7 @@ public class FileManagerPanel extends JPanel {
                     return;
                 }
                 try {
-                    applyListing(get());
+                    applyListing(get(), requestedConfirmed, requestedPinned);
                 } catch (Exception ex) {
                     handleError("读取目录失败", ex);
                 }
@@ -491,8 +531,10 @@ public class FileManagerPanel extends JPanel {
         return new DirListing(path, home, list);
     }
 
-    private void applyListing(DirListing listing) {
+    private void applyListing(DirListing listing, boolean confirmed, boolean pinned) {
         currentPath = listing.path();
+        pathConfirmed = confirmed;
+        pathPinned = pinned;
         pathField.setText(currentPath);
         entries.clear();
         entries.addAll(listing.entries());
@@ -512,8 +554,14 @@ public class FileManagerPanel extends JPanel {
                     entry.permissions()
             });
         }
-        statusLabel.setForeground(Theme.TEXT_FAINT);
-        statusLabel.setText("共 " + entries.size() + " 项（" + dirs + " 个目录，" + files + " 个文件）· " + currentPath);
+        if (!confirmed) {
+            statusLabel.setForeground(Theme.AMBER);
+            statusLabel.setText("当前显示 SFTP 初始目录 " + currentPath
+                    + "；终端 Shell 目录未知，上传前需要你确认该目标。");
+        } else {
+            statusLabel.setForeground(Theme.TEXT_FAINT);
+            statusLabel.setText("共 " + entries.size() + " 项（" + dirs + " 个目录，" + files + " 个文件）· " + currentPath);
+        }
         table.clearSelection();
         updateActionState();
     }
@@ -540,7 +588,7 @@ public class FileManagerPanel extends JPanel {
         boolean idle = hasSession && !busy;
         upBtn.setEnabled(idle && currentPath != null && !"/".equals(currentPath));
         refreshBtn.setEnabled(idle);
-        uploadBtn.setEnabled(idle);
+        uploadBtn.setEnabled(idle && currentPath != null);
         RemoteEntry selected = selectedEntry();
         viewBtn.setEnabled(idle && selected != null && !selected.dir());
         downloadBtn.setEnabled(idle && selected != null && !selected.dir());
@@ -746,8 +794,23 @@ public class FileManagerPanel extends JPanel {
         if (session == null || busy) {
             return;
         }
+        if (requiresUploadConfirmation(pathConfirmed, currentPath)) {
+            String target = currentPath == null ? "未知远程目录" : currentPath;
+            int choice = JOptionPane.showConfirmDialog(this,
+                    "终端尚未确认当前 Shell 目录。\n本次文件将上传到文件面板当前目录：\n" + target
+                            + "\n\n请确认这就是目标目录；如不确定，请先取消并在路径栏输入或浏览正确目录。",
+                    "确认上传目标目录", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (choice != JOptionPane.OK_OPTION) {
+                statusLabel.setText("已取消上传；请先确认或选择远程目录。");
+                statusLabel.setForeground(Theme.TEXT_MUTED);
+                return;
+            }
+            pathConfirmed = true;
+            pathPinned = true;
+            updateActionState();
+        }
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("选择要上传的文件");
+        chooser.setDialogTitle("选择要上传到 " + currentPath + " 的文件");
         chooser.setMultiSelectionEnabled(true);
         chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
@@ -813,7 +876,7 @@ public class FileManagerPanel extends JPanel {
                     int count = get();
                     hideProgress();
                     toasts.success("已上传 " + count + " 个文件到 " + remoteDir);
-                    loadDirectory(remoteDir);
+                    loadDirectory(remoteDir, true, true);
                 } catch (Exception ex) {
                     hideProgress();
                     toasts.error("上传失败：" + rootMessage(ex));

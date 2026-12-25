@@ -43,6 +43,16 @@ class AiPromptsTest {
     }
 
     @Test
+    void includesReportedWorkingDirectoryAndMarksUnknownExplicitly() {
+        String known = AiPrompts.chatSystem(SESSION, new ChatContext("", List.of(), "/var/log"));
+        assertTrue(known.contains("Shell 当前目录：/var/log"));
+
+        String unknown = AiPrompts.chatSystem(SESSION, new ChatContext("", List.of()));
+        assertTrue(unknown.contains("Shell 当前目录：未知"));
+        assertTrue(unknown.contains("不要假定为家目录"));
+    }
+
+    @Test
     void legacyCallersUseDefaultRulesOnly() {
         String prompt = AiPrompts.chatSystem(SESSION, null);
         assertFalse(prompt.contains("<custom_rules>"));

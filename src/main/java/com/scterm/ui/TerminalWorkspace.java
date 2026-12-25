@@ -567,6 +567,14 @@ public class TerminalWorkspace extends JPanel {
         return commands == null ? List.of() : List.copyOf(commands);
     }
 
+    /** Returns the terminal-reported shell directory for a specific session, if known. */
+    public String workingDirectoryForSession(String sessionId) {
+        TerminalTab tab = tabForSession(sessionId);
+        return tab == null || tab.pane == null || tab.pane.session() == null
+                ? null
+                : tab.pane.session().currentWorkingDirectory();
+    }
+
     public void recordCommand(String sessionId, String command) {
         if (sessionId == null || command == null || command.isBlank()) {
             return;
