@@ -7,7 +7,7 @@
   #define MyAppVersion "0.1.0"
 #endif
 
-#define MyAppName "Smartchat Term"
+#define MyAppName "SCterm"
 #define MyAppDirName "Scterm"
 #define MyAppPublisher "Smartchat Studio"
 #define MyAppURL "https://github.com/liamliu1986/scterm"
@@ -71,8 +71,10 @@ Type: files; Name: "{autoprograms}\Lshell\Lshell.lnk"
 Type: files; Name: "{autoprograms}\Lshell.lnk"
 Type: files; Name: "{autodesktop}\Lshell.lnk"
 Type: files; Name: "{autoprograms}\Smartchat Term\Lshell.lnk"
+Type: files; Name: "{autoprograms}\Smartchat Term\Smartchat Term.lnk"
 Type: files; Name: "{autodesktop}\Smartchat Term.lnk"
 Type: dirifempty; Name: "{autoprograms}\Lshell"
+Type: dirifempty; Name: "{autoprograms}\Smartchat Term"
 Type: files; Name: "{app}\Lshell.exe"
 
 [Run]

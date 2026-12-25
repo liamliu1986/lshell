@@ -55,7 +55,7 @@ Smartchat Term（简称 **SCterm**，原项目名 **Lshell**）是一个面向�
   sudo apt install ./Scterm-Ubuntu-0.6.1-amd64.deb
   ```
 
-  安装后可从应用菜单启动 **Smartchat Term**，或在终端运行 `scterm`。包依赖 Ubuntu 24.04 提供的 OpenJDK 21 JRE；`apt` 会自动安装缺失依赖。
+  安装后可从应用菜单启动 **SCterm**，或在终端运行 `scterm`。包依赖 Ubuntu 24.04 提供的 OpenJDK 21 JRE；`apt` 会自动安装缺失依赖。
 
 ### 2. 新建 SSH 连接
 

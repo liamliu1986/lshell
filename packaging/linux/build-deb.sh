@@ -101,7 +101,7 @@ chmod 0755 "$PKG_ROOT/usr/bin/scterm"
 cat > "$PKG_ROOT/usr/share/applications/scterm.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Smartchat Term
+Name=SCterm
 GenericName=SSH Workspace
 Comment=本地优先的 SSH 工作台、终端、SFTP 与 AI 命令审批
 Exec=/usr/bin/scterm %U
