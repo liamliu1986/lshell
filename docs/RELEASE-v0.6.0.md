@@ -77,11 +77,21 @@ v0.6.0 完成从旧技术标识 **Lshell / lshell** 到 **Smartchat Term / SCter
 发布后请以 Release 页面回读的文件大小和 SHA-256 为准。本草稿中的本地构建哈希将在发布前填入并再次核对：
 
 ```text
-Scterm-Setup-0.6.0.exe      SHA-256: c8c8b277abb450ff7dd581022d40c6b30b70101cd626871dc9cc8503da516aba
-                            大小: 28,870,120 字节
-Lshell-Setup-0.6.0.exe      与 Scterm-Setup-0.6.0.exe 字节完全一致（同 SHA-256、同大小）
-Scterm-Android-0.6.0.apk    SHA-256: b4f90ae10473b5ddf70501a98ddf5d8ef430cc98c1ed2a1ebe24469943ce65c9
-                            大小: 4,164,082 字节
+Scterm-Setup-0.6.0.exe          SHA-256: c8c8b277abb450ff7dd581022d40c6b30b70101cd626871dc9cc8503da516aba
+                                大小: 28,870,120 字节
+Lshell-Setup-0.6.0.exe          与 Scterm-Setup-0.6.0.exe 字节完全一致（同 SHA-256、同大小）
+Scterm-Android-0.6.0.apk        SHA-256: b4f90ae10473b5ddf70501a98ddf5d8ef430cc98c1ed2a1ebe24469943ce65c9
+                                大小: 4,164,082 字节
+Scterm-Ubuntu-0.6.0-amd64.deb   SHA-256: 174736482552bdbcbc03652c06018b846eb5d9c419c36cb0dde9be839b5c44cd
+                                大小: 9,554,898 字节
 ```
 
-> 发布上传后必须从 GitHub Release 重新下载资产并回读哈希，确认与上述本地构建值一致。
+### Ubuntu / Debian 安装
+
+```bash
+sudo apt install ./Scterm-Ubuntu-0.6.0-amd64.deb
+```
+
+该包适用于 Ubuntu 24.04 amd64，依赖 OpenJDK 21 JRE；安装后可从应用菜单启动 **Smartchat Term**，或运行 `scterm`。已在 Ubuntu 24.04 WSL 中完成真实安装、文件校验、卸载与 purge 验证。
+
+> Windows/Android 资产已完成发布后下载回读。Ubuntu `.deb` 为后续补充资产，上传后同样需要从 Release 下载并核对 SHA-256。
